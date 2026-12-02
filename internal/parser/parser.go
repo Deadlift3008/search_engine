@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"strings"
 
 	"golang.org/x/net/html"
 )
@@ -68,6 +69,23 @@ func (p *Parser) Extract(pageURL string, r io.Reader) ([]string, error) {
 	return links, nil
 }
 
+// Title returns the text of the first title element with surrounding space removed.
+// A document without a title returns an empty string.
+func (p *Parser) Title(r io.Reader) (string, error) {
+	if r == nil {
+		return "", fmt.Errorf("nil document")
+	}
+	doc, err := html.Parse(r)
+	if err != nil {
+		return "", err
+	}
+	text, ok := findTitle(doc)
+	if !ok {
+		return "", nil
+	}
+	return strings.TrimSpace(text), nil
+}
+
 // Accept reports whether rawURL itself is in scope. It is used for the seed
 // and for the final URL after redirects, where there is no page to resolve against.
 func (p *Parser) Accept(rawURL string) (string, bool) {
@@ -75,6 +93,33 @@ func (p *Parser) Accept(rawURL string) (string, bool) {
 		return "", false
 	}
 	return p.accept(nil, rawURL)
+}
+
+func findTitle(n *html.Node) (string, bool) {
+	if n.Type == html.ElementNode && n.Data == "title" {
+		return textContent(n), true
+	}
+	for child := n.FirstChild; child != nil; child = child.NextSibling {
+		if text, ok := findTitle(child); ok {
+			return text, true
+		}
+	}
+	return "", false
+}
+
+func textContent(n *html.Node) string {
+	var b strings.Builder
+	var walk func(*html.Node)
+	walk = func(node *html.Node) {
+		if node.Type == html.TextNode {
+			b.WriteString(node.Data)
+		}
+		for child := node.FirstChild; child != nil; child = child.NextSibling {
+			walk(child)
+		}
+	}
+	walk(n)
+	return b.String()
 }
 
 func anchorHref(n *html.Node) (string, bool) {

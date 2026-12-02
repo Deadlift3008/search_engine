@@ -21,11 +21,14 @@ func TestFetchSuccess(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	body, final, err := New().Fetch(context.Background(), srv.URL+"/page")
+	body, final, status, err := New().Fetch(context.Background(), srv.URL+"/page")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer body.Close()
+	if status != http.StatusOK {
+		t.Fatalf("status = %d", status)
+	}
 	if final != srv.URL+"/page" {
 		t.Fatalf("final URL = %q", final)
 	}
@@ -49,11 +52,14 @@ func TestFetchRedirectReturnsFinalURL(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	body, final, err := New().Fetch(context.Background(), srv.URL+"/start")
+	body, final, status, err := New().Fetch(context.Background(), srv.URL+"/start")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer body.Close()
+	if status != http.StatusOK {
+		t.Fatalf("status = %d", status)
+	}
 	if final != srv.URL+"/end" {
 		t.Fatalf("final URL = %q", final)
 	}
@@ -74,7 +80,7 @@ func TestFetchHTTPError(t *testing.T) {
 			}))
 			defer srv.Close()
 
-			body, _, err := New().Fetch(context.Background(), srv.URL)
+			body, _, _, err := New().Fetch(context.Background(), srv.URL)
 			if err == nil {
 				body.Close()
 				t.Fatal("expected error")
@@ -93,7 +99,7 @@ func TestFetchRejectsNonHTML(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	if _, _, err := New().Fetch(context.Background(), srv.URL); err == nil {
+	if _, _, _, err := New().Fetch(context.Background(), srv.URL); err == nil {
 		t.Fatal("expected content-type error")
 	}
 }
@@ -111,7 +117,7 @@ func TestFetchContextCancel(t *testing.T) {
 
 	errCh := make(chan error, 1)
 	go func() {
-		_, _, err := New().Fetch(ctx, srv.URL)
+		_, _, _, err := New().Fetch(ctx, srv.URL)
 		errCh <- err
 	}()
 

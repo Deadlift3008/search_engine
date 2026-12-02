@@ -1,15 +1,19 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"log"
 	"os"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"search_engine/internal/config"
 	"search_engine/internal/crawler"
 	"search_engine/internal/httpclient"
 	"search_engine/internal/parser"
 	"search_engine/internal/source/wikipedia"
+	"search_engine/internal/storage/postgres"
 )
 
 func main() {
@@ -26,6 +30,22 @@ func main() {
 	if err := applyEnv(depth, pages, workers, seed); err != nil {
 		log.Fatal(err)
 	}
+	dsn, ok := config.LookupString("DATABASE_URL")
+	if !ok {
+		log.Fatal("DATABASE_URL is required")
+	}
+
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer pool.Close()
+
+	db := postgres.New(pool)
+	if err := db.Migrate(ctx); err != nil {
+		log.Fatal(err)
+	}
 
 	c := crawler.New(
 		httpclient.New(),
@@ -35,6 +55,7 @@ func main() {
 			MaxPages: *pages,
 			Workers:  *workers,
 			Out:      os.Stdout,
+			Store:    pageStore{db: db},
 		},
 	)
 	if err := c.Crawl(*seed); err != nil {
@@ -78,6 +99,23 @@ func applyEnv(depth, pages, workers *int, seed *string) error {
 		}
 	}
 	return nil
+}
+
+type pageStore struct {
+	db *postgres.Store
+}
+
+func (s pageStore) Exists(ctx context.Context, rawURL string) (bool, error) {
+	return s.db.Exists(ctx, rawURL)
+}
+
+func (s pageStore) Save(ctx context.Context, page crawler.Page) error {
+	return s.db.Save(ctx, postgres.Page{
+		URL:    page.URL,
+		Title:  page.Title,
+		HTML:   page.HTML,
+		Status: page.Status,
+	})
 }
 
 func flagSet(name string) bool {

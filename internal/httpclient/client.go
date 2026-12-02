@@ -37,12 +37,13 @@ func NewWithHTTPClient(h *http.Client) *Client {
 	return &Client{http: h}
 }
 
-// Fetch performs a GET and returns the response body and the final URL after redirects.
-// The caller must close the body. Non-2xx responses and non-HTML content types are errors.
-func (c *Client) Fetch(ctx context.Context, rawURL string) (io.ReadCloser, string, error) {
+// Fetch performs a GET and returns the response body, the final URL after redirects,
+// and the HTTP status code. The caller must close the body.
+// Non-2xx responses and non-HTML content types are errors.
+func (c *Client) Fetch(ctx context.Context, rawURL string) (io.ReadCloser, string, int, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
-		return nil, "", err
+		return nil, "", 0, err
 	}
 	req.Header.Set("User-Agent", UserAgent)
 
@@ -51,26 +52,26 @@ func (c *Client) Fetch(ctx context.Context, rawURL string) (io.ReadCloser, strin
 		if resp != nil && resp.Body != nil {
 			resp.Body.Close()
 		}
-		return nil, "", err
+		return nil, "", 0, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		status := resp.StatusCode
 		discard(resp)
-		return nil, "", fmt.Errorf("unexpected status %d", status)
+		return nil, "", status, fmt.Errorf("unexpected status %d", status)
 	}
 
 	mediaType, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	if err != nil || !strings.EqualFold(mediaType, "text/html") {
 		got := resp.Header.Get("Content-Type")
 		discard(resp)
-		return nil, "", fmt.Errorf("unsupported content type %q", got)
+		return nil, "", resp.StatusCode, fmt.Errorf("unsupported content type %q", got)
 	}
 
 	final := rawURL
 	if resp.Request != nil && resp.Request.URL != nil {
 		final = resp.Request.URL.String()
 	}
-	return resp.Body, final, nil
+	return resp.Body, final, resp.StatusCode, nil
 }
 
 func discard(resp *http.Response) {

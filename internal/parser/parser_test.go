@@ -72,6 +72,29 @@ func TestAccept(t *testing.T) {
 	}
 }
 
+func TestTitle(t *testing.T) {
+	p := New(wikipedia.ArticleLink)
+
+	got, err := p.Title(strings.NewReader(`<html><head><title>  Hello </title><title>Second</title></head></html>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "Hello" {
+		t.Fatalf("title = %q", got)
+	}
+
+	got, err = p.Title(strings.NewReader(`<html><body><p>no title</p></body></html>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "" {
+		t.Fatalf("title = %q, want empty", got)
+	}
+	if _, err := p.Title(nil); err == nil {
+		t.Fatal("expected nil reader error")
+	}
+}
+
 func TestExtractErrors(t *testing.T) {
 	p := New(wikipedia.ArticleLink)
 	if _, err := p.Extract("http://exa mple.com/wiki/Go", strings.NewReader(`<a href="/wiki/Go">x</a>`)); err == nil {

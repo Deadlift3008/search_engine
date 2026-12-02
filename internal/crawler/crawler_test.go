@@ -391,6 +391,118 @@ func TestCrawlWikipediaArticlesOnTestServer(t *testing.T) {
 	}
 }
 
+func TestCrawlSkipsStoredURL(t *testing.T) {
+	const (
+		a = "https://example.test/a"
+		b = "https://example.test/b"
+		c = "https://example.test/c"
+	)
+	g := newGraph(map[string][]string{a: {b, c}})
+	f := &fakeFetcher{}
+	store := newFakeStore(b)
+	out, err := crawl(t, f, g, Options{MaxDepth: intPtr(2), MaxPages: 2, Workers: 1, Store: store}, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(outputLines(out), []string{a, c}) {
+		t.Fatalf("printed %#v", outputLines(out))
+	}
+	if !reflect.DeepEqual(f.Calls(), []string{a, c}) {
+		t.Fatalf("fetched %#v", f.Calls())
+	}
+	if saved := store.SavedURLs(); !reflect.DeepEqual(saved, []string{a, c}) {
+		t.Fatalf("saved %#v", saved)
+	}
+}
+
+func TestCrawlSavesSuccessfulPage(t *testing.T) {
+	const a = "https://example.test/a"
+	const body = "<html><title>Hi</title><body>page</body></html>"
+	g := newGraph(map[string][]string{a: {"https://example.test/b"}})
+	g.title = "Hi"
+	f := &fakeFetcher{bodies: map[string]string{a: body}}
+	store := newFakeStore()
+	out, err := crawl(t, f, g, Options{MaxDepth: intPtr(0), Workers: 1, Store: store}, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(outputLines(out), []string{a}) {
+		t.Fatalf("printed %#v", outputLines(out))
+	}
+	saved := store.Saved()
+	if len(saved) != 1 {
+		t.Fatalf("saved %#v", saved)
+	}
+	want := Page{URL: a, Title: "Hi", HTML: body, Status: 200}
+	if saved[0] != want {
+		t.Fatalf("saved %#v", saved[0])
+	}
+}
+
+func TestCrawlDoesNotSaveStoredRedirectTarget(t *testing.T) {
+	const (
+		a = "https://example.test/a"
+		b = "https://example.test/b"
+		c = "https://example.test/c"
+	)
+	g := newGraph(map[string][]string{b: {c}})
+	g.allow[a] = true
+	f := &fakeFetcher{final: map[string]string{a: b}}
+	store := newFakeStore(b)
+	out, err := crawl(t, f, g, Options{MaxDepth: intPtr(1), Workers: 1, Store: store}, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(outputLines(out), []string{c}) {
+		t.Fatalf("printed %#v", outputLines(out))
+	}
+	if !reflect.DeepEqual(f.Calls(), []string{a, c}) {
+		t.Fatalf("fetched %#v", f.Calls())
+	}
+	if saved := store.SavedURLs(); !reflect.DeepEqual(saved, []string{c}) {
+		t.Fatalf("saved %#v", saved)
+	}
+}
+
+func TestCrawlStoreErrorsStopTheCrawl(t *testing.T) {
+	const a = "https://example.test/a"
+	g := newGraph(map[string][]string{a: {"https://example.test/b"}})
+
+	existsStore := newFakeStore()
+	existsStore.existsErr = errors.New("db down")
+	f := &fakeFetcher{}
+	if _, err := crawl(t, f, g, Options{Workers: 1, Store: existsStore}, a); err == nil {
+		t.Fatal("expected exists error")
+	}
+	if len(f.Calls()) != 0 {
+		t.Fatalf("fetched %#v", f.Calls())
+	}
+
+	saveStore := newFakeStore()
+	saveStore.saveErr = errors.New("db down")
+	f = &fakeFetcher{}
+	out, err := crawl(t, f, g, Options{MaxDepth: intPtr(2), Workers: 1, Store: saveStore}, a)
+	if err == nil {
+		t.Fatal("expected save error")
+	}
+	if strings.TrimSpace(out) != "" {
+		t.Fatalf("printed %q", out)
+	}
+	if !reflect.DeepEqual(f.Calls(), []string{a}) {
+		t.Fatalf("fetched %#v", f.Calls())
+	}
+}
+
+func TestReadLimited(t *testing.T) {
+	got, err := readLimited(strings.NewReader("abcd"), 4)
+	if err != nil || string(got) != "abcd" {
+		t.Fatalf("got %q err %v", got, err)
+	}
+	if _, err := readLimited(strings.NewReader("abcde"), 4); err == nil {
+		t.Fatal("expected limit error")
+	}
+}
+
 func crawl(t *testing.T, f Fetcher, e LinkExtractor, opts Options, seed string) (string, error) {
 	t.Helper()
 	var buf bytes.Buffer
@@ -424,24 +536,31 @@ func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 type fakeFetcher struct {
-	mu    sync.Mutex
-	final map[string]string
-	err   map[string]error
-	calls []string
+	mu     sync.Mutex
+	final  map[string]string
+	err    map[string]error
+	bodies map[string]string
+	calls  []string
 }
 
-func (f *fakeFetcher) Fetch(ctx context.Context, rawURL string) (io.ReadCloser, string, error) {
+func (f *fakeFetcher) Fetch(ctx context.Context, rawURL string) (io.ReadCloser, string, int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, rawURL)
 	if err := f.err[rawURL]; err != nil {
-		return nil, "", err
+		return nil, "", 0, err
 	}
 	final := f.final[rawURL]
 	if final == "" {
 		final = rawURL
 	}
-	return io.NopCloser(strings.NewReader("ok")), final, nil
+	body := "ok"
+	if f.bodies != nil {
+		if stored, ok := f.bodies[rawURL]; ok {
+			body = stored
+		}
+	}
+	return io.NopCloser(strings.NewReader(body)), final, 200, nil
 }
 
 func (f *fakeFetcher) Calls() []string {
@@ -456,6 +575,8 @@ type graph struct {
 	allow     map[string]bool
 	parseErr  map[string]error
 	extracted []string
+	title     string
+	titleErr  error
 }
 
 func newGraph(links map[string][]string) *graph {
@@ -471,6 +592,13 @@ func newGraph(links map[string][]string) *graph {
 		}
 	}
 	return g
+}
+
+func (g *graph) Title(r io.Reader) (string, error) {
+	if g.titleErr != nil {
+		return "", g.titleErr
+	}
+	return g.title, nil
 }
 
 func (g *graph) Accept(rawURL string) (string, bool) {
@@ -494,4 +622,56 @@ func (g *graph) Extracted() []string {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return append([]string(nil), g.extracted...)
+}
+
+type fakeStore struct {
+	mu        sync.Mutex
+	pages     map[string]Page
+	saved     []Page
+	existsErr error
+	saveErr   error
+}
+
+func newFakeStore(existing ...string) *fakeStore {
+	s := &fakeStore{pages: map[string]Page{}}
+	for _, rawURL := range existing {
+		s.pages[rawURL] = Page{URL: rawURL}
+	}
+	return s
+}
+
+func (s *fakeStore) Exists(ctx context.Context, rawURL string) (bool, error) {
+	if s.existsErr != nil {
+		return false, s.existsErr
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.pages[rawURL]
+	return ok, nil
+}
+
+func (s *fakeStore) Save(ctx context.Context, page Page) error {
+	if s.saveErr != nil {
+		return s.saveErr
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.pages[page.URL] = page
+	s.saved = append(s.saved, page)
+	return nil
+}
+
+func (s *fakeStore) Saved() []Page {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]Page(nil), s.saved...)
+}
+
+func (s *fakeStore) SavedURLs() []string {
+	saved := s.Saved()
+	urls := make([]string, len(saved))
+	for i, page := range saved {
+		urls[i] = page.URL
+	}
+	return urls
 }
