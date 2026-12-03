@@ -3,13 +3,9 @@ package postgres
 
 import (
 	"context"
-	_ "embed"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
-
-//go:embed schema.sql
-var schemaSQL string
 
 // Page is one row written to pages.
 type Page struct {
@@ -27,12 +23,6 @@ type Store struct {
 // New returns a store that uses pool.
 func New(pool *pgxpool.Pool) *Store {
 	return &Store{pool: pool}
-}
-
-// Migrate creates the pages table when it is missing.
-func (s *Store) Migrate(ctx context.Context) error {
-	_, err := s.pool.Exec(ctx, schemaSQL)
-	return err
 }
 
 // Exists reports whether rawURL is already stored.

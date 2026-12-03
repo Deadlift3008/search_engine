@@ -2,12 +2,17 @@ package postgres
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"os"
+	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/pressly/goose/v3"
 )
 
 func TestStoreRoundTrip(t *testing.T) {
@@ -23,10 +28,19 @@ func TestStoreRoundTrip(t *testing.T) {
 	}
 	defer pool.Close()
 
-	store := New(pool)
-	if err := store.Migrate(ctx); err != nil {
+	if err := goose.SetDialect("postgres"); err != nil {
 		t.Fatal(err)
 	}
+	sqlDB, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sqlDB.Close()
+	if err := goose.Up(sqlDB, migrationsDir(t)); err != nil {
+		t.Fatal(err)
+	}
+
+	store := New(pool)
 
 	fresh := fmt.Sprintf("https://example.test/pages/%d", time.Now().UnixNano())
 	t.Cleanup(func() {
@@ -76,4 +90,13 @@ func TestStoreRoundTrip(t *testing.T) {
 	if storedTitle != nil {
 		t.Fatalf("title = %q, want NULL", *storedTitle)
 	}
+}
+
+func migrationsDir(t *testing.T) string {
+	t.Helper()
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("runtime caller")
+	}
+	return filepath.Join(filepath.Dir(file), "..", "..", "..", "migrations")
 }

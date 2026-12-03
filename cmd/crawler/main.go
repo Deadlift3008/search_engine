@@ -42,11 +42,6 @@ func main() {
 	}
 	defer pool.Close()
 
-	db := postgres.New(pool)
-	if err := db.Migrate(ctx); err != nil {
-		log.Fatal(err)
-	}
-
 	c := crawler.New(
 		httpclient.New(),
 		parser.New(wikipedia.ArticleLink),
@@ -55,7 +50,7 @@ func main() {
 			MaxPages: *pages,
 			Workers:  *workers,
 			Out:      os.Stdout,
-			Store:    pageStore{db: db},
+			Store:    pageStore{db: postgres.New(pool)},
 		},
 	)
 	if err := c.Crawl(*seed); err != nil {
