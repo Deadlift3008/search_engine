@@ -29,10 +29,10 @@ make db
 make run
 ```
 
-`make db` поднимает PostgreSQL 16 из `docker-compose.yml`. Пользователь и пароль — `search`, база — `search_engine`, порт — `5432`. Строка подключения уже прописана в `.env.example`:
+`make db` поднимает PostgreSQL 16 из `docker-compose.yml`. Пользователь и пароль — `search`, база — `search_engine`. На хосте контейнер слушает порт `5433`, чтобы не пересечься с локальным Postgres на `5432`. Строка подключения уже прописана в `.env.example`:
 
 ```text
-DATABASE_URL=postgres://search:search@localhost:5432/search_engine?sslmode=disable
+DATABASE_URL=postgres://search:search@localhost:5433/search_engine?sslmode=disable
 ```
 
 Без `DATABASE_URL` краулер не стартует.
