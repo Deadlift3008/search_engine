@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"log"
 	"os"
@@ -16,9 +17,17 @@ import (
 	"search_engine/internal/storage/postgres"
 )
 
+var errDatabaseURL = errors.New("DATABASE_URL is required")
+
 func main() {
-	if err := config.LoadEnv(".env"); err != nil {
+	if err := run(); err != nil {
 		log.Fatal(err)
+	}
+}
+
+func run() error {
+	if err := config.LoadEnv(".env"); err != nil {
+		return err
 	}
 
 	depth := flag.Int("depth", 2, "maximum crawl depth; 0 fetches only the seed (env CRAWL_DEPTH)")
@@ -28,17 +37,17 @@ func main() {
 	flag.Parse()
 
 	if err := applyEnv(depth, pages, workers, seed); err != nil {
-		log.Fatal(err)
+		return err
 	}
 	dsn, ok := config.LookupString("DATABASE_URL")
 	if !ok {
-		log.Fatal("DATABASE_URL is required")
+		return errDatabaseURL
 	}
 
 	ctx := context.Background()
 	pool, err := pgxpool.New(ctx, dsn)
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 	defer pool.Close()
 
@@ -53,9 +62,7 @@ func main() {
 			Store:    pageStore{db: postgres.New(pool)},
 		},
 	)
-	if err := c.Crawl(*seed); err != nil {
-		log.Fatal(err)
-	}
+	return c.Crawl(*seed)
 }
 
 // applyEnv fills flags that were not set on the command line from the environment.

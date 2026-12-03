@@ -1,4 +1,4 @@
-.PHONY: help run test db migrate
+.PHONY: help run test db migrate lint
 
 .DEFAULT_GOAL := help
 
@@ -7,6 +7,7 @@ help:
 	@echo "make migrate  apply database migrations (ARGS selects the goose command)"
 	@echo "make run      start the crawler (reads .env, flags override it)"
 	@echo "make test     run all tests with the race detector"
+	@echo "make lint     run golangci-lint"
 	@echo "make run ARGS='-depth 0 -pages 1'"
 
 db:
@@ -20,3 +21,7 @@ run:
 
 test:
 	go test -race ./...
+
+lint:
+	golangci-lint run ./...
+	golangci-lint fmt --diff

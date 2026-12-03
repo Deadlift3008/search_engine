@@ -141,7 +141,7 @@ func New(fetcher Fetcher, extractor LinkExtractor, opts Options) Crawler {
 // A page that fails to download is logged and skipped.
 // Crawl returns an error when the options are invalid, the seed is not accepted,
 // or the store cannot answer whether a URL is already saved or cannot save a page.
-func (c *crawler) Crawl(seed string) error {
+func (c *crawler) Crawl(seed string) (err error) {
 	cfg, err := c.opts.config()
 	if err != nil {
 		return err
@@ -171,7 +171,11 @@ func (c *crawler) Crawl(seed string) error {
 	pool.Start(ctx, func(ctx context.Context, job task) {
 		results <- c.perform(ctx, job, cfg.maxDepth)
 	})
-	defer pool.Close()
+	defer func() {
+		if closeErr := pool.Close(); closeErr != nil && err == nil {
+			err = closeErr
+		}
+	}()
 
 	queue := []task{{url: canonical, depth: 0}}
 	visited := map[string]struct{}{canonical: {}}
@@ -215,7 +219,7 @@ func (c *crawler) perform(ctx context.Context, job task, maxDepth int) result {
 		res.fetchErr = errors.New("empty response body")
 		return res
 	}
-	defer body.Close()
+	defer func() { _ = body.Close() }()
 
 	data, err := readLimited(body, maxBodyBytes)
 	if err != nil {
@@ -265,18 +269,20 @@ func (c *crawler) observe(ctx context.Context, res result, queue *[]task, visite
 	}
 	if alreadyStored {
 		log.Printf("skip stored %s", res.finalURL)
-	} else if c.opts.Store != nil {
-		if err := c.opts.Store.Save(ctx, Page{
-			URL:    res.finalURL,
-			Title:  res.title,
-			HTML:   res.html,
-			Status: res.status,
-		}); err != nil {
+	} else {
+		if c.opts.Store != nil {
+			if err := c.opts.Store.Save(ctx, Page{
+				URL:    res.finalURL,
+				Title:  res.title,
+				HTML:   res.html,
+				Status: res.status,
+			}); err != nil {
+				return err
+			}
+		}
+		if _, err := fmt.Fprintln(cfg.out, res.finalURL); err != nil {
 			return err
 		}
-		fmt.Fprintln(cfg.out, res.finalURL)
-	} else {
-		fmt.Fprintln(cfg.out, res.finalURL)
 	}
 	visited[res.finalURL] = struct{}{}
 	if res.parseErr != nil {

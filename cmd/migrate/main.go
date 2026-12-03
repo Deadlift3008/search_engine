@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"database/sql"
+	"errors"
 	"log"
 	"os"
 
@@ -12,12 +14,18 @@ import (
 )
 
 func main() {
-	if err := config.LoadEnv(".env"); err != nil {
+	if err := run(); err != nil {
 		log.Fatal(err)
+	}
+}
+
+func run() (err error) {
+	if err = config.LoadEnv(".env"); err != nil {
+		return err
 	}
 	dsn, ok := config.LookupString("DATABASE_URL")
 	if !ok {
-		log.Fatal("DATABASE_URL is required")
+		return errors.New("DATABASE_URL is required")
 	}
 
 	command := "up"
@@ -29,14 +37,16 @@ func main() {
 
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
-	defer db.Close()
+	defer func() {
+		if cerr := db.Close(); cerr != nil && err == nil {
+			err = cerr
+		}
+	}()
 
-	if err := goose.SetDialect("postgres"); err != nil {
-		log.Fatal(err)
+	if err = goose.SetDialect("postgres"); err != nil {
+		return err
 	}
-	if err := goose.Run(command, db, "migrations", args...); err != nil {
-		log.Fatal(err)
-	}
+	return goose.RunContext(context.Background(), command, db, "migrations", args...)
 }

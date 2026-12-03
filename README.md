@@ -44,8 +44,11 @@ DATABASE_URL=postgres://search:search@localhost:5433/search_engine?sslmode=disab
 
 ```bash
 make test
+make lint
 make run ARGS="-depth 0 -pages 1"
 ```
+
+`make lint` запускает golangci-lint v2. Бинарь должен быть в `PATH`.
 
 `make test` запускает `go test -race ./...`. Интеграционный тест базы выполняется только если `DATABASE_URL` задан в окружении.
 

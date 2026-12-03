@@ -35,7 +35,11 @@ func TestStoreRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer sqlDB.Close()
+	defer func() {
+		if err := sqlDB.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	if err := goose.Up(sqlDB, migrationsDir(t)); err != nil {
 		t.Fatal(err)
 	}

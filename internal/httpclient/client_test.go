@@ -25,7 +25,11 @@ func TestFetchSuccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer body.Close()
+	defer func() {
+		if err := body.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	if status != http.StatusOK {
 		t.Fatalf("status = %d", status)
 	}
@@ -56,7 +60,11 @@ func TestFetchRedirectReturnsFinalURL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer body.Close()
+	defer func() {
+		if err := body.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	if status != http.StatusOK {
 		t.Fatalf("status = %d", status)
 	}
@@ -75,14 +83,16 @@ func TestFetchRedirectReturnsFinalURL(t *testing.T) {
 func TestFetchHTTPError(t *testing.T) {
 	for _, code := range []int{http.StatusNotFound, http.StatusInternalServerError} {
 		t.Run(http.StatusText(code), func(t *testing.T) {
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				http.Error(w, "nope", code)
 			}))
 			defer srv.Close()
 
 			body, _, _, err := New().Fetch(context.Background(), srv.URL)
 			if err == nil {
-				body.Close()
+				if cerr := body.Close(); cerr != nil {
+					t.Error(cerr)
+				}
 				t.Fatal("expected error")
 			}
 			if !strings.Contains(err.Error(), strconv.Itoa(code)) {
@@ -93,7 +103,7 @@ func TestFetchHTTPError(t *testing.T) {
 }
 
 func TestFetchRejectsNonHTML(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/plain")
 		_, _ = io.WriteString(w, "plain")
 	}))
@@ -106,7 +116,7 @@ func TestFetchRejectsNonHTML(t *testing.T) {
 
 func TestFetchContextCancel(t *testing.T) {
 	started := make(chan struct{})
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		close(started)
 		<-r.Context().Done()
 	}))

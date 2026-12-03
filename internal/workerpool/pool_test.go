@@ -117,7 +117,11 @@ func TestPoolContextCancelStopsSubmit(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	pool := New[int](1)
 	pool.Start(ctx, func(context.Context, int) {})
-	defer pool.Close()
+	defer func() {
+		if err := pool.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 
 	cancel()
 	err := pool.Submit(context.Background(), 1)

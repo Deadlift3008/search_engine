@@ -51,10 +51,14 @@ func TestLoadEnvMissingFile(t *testing.T) {
 func TestLoadEnvDoesNotOverrideProcess(t *testing.T) {
 	t.Setenv("CRAWL_DEPTH", "9")
 	path := filepath.Join(t.TempDir(), ".env")
-	if err := os.WriteFile(path, []byte("CRAWL_DEPTH=1\nCRAWL_WORKERS=3\n"), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte("CRAWL_DEPTH=1\nCRAWL_WORKERS=3\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.Unsetenv("CRAWL_WORKERS") })
+	t.Cleanup(func() {
+		if err := os.Unsetenv("CRAWL_WORKERS"); err != nil {
+			t.Error(err)
+		}
+	})
 
 	if err := LoadEnv(path); err != nil {
 		t.Fatal(err)
@@ -79,7 +83,9 @@ func TestLookupInt(t *testing.T) {
 		t.Fatalf("empty value ok=%v err=%v", ok, err)
 	}
 
-	os.Unsetenv("CRAWL_MISSING")
+	if err := os.Unsetenv("CRAWL_MISSING"); err != nil {
+		t.Fatal(err)
+	}
 	if _, ok, err := LookupInt("CRAWL_MISSING"); err != nil || ok {
 		t.Fatalf("missing ok=%v err=%v", ok, err)
 	}

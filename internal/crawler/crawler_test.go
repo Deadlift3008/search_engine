@@ -543,7 +543,7 @@ type fakeFetcher struct {
 	calls  []string
 }
 
-func (f *fakeFetcher) Fetch(ctx context.Context, rawURL string) (io.ReadCloser, string, int, error) {
+func (f *fakeFetcher) Fetch(_ context.Context, rawURL string) (io.ReadCloser, string, int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, rawURL)
@@ -594,7 +594,7 @@ func newGraph(links map[string][]string) *graph {
 	return g
 }
 
-func (g *graph) Title(r io.Reader) (string, error) {
+func (g *graph) Title(_ io.Reader) (string, error) {
 	if g.titleErr != nil {
 		return "", g.titleErr
 	}
@@ -608,7 +608,7 @@ func (g *graph) Accept(rawURL string) (string, bool) {
 	return rawURL, true
 }
 
-func (g *graph) Extract(pageURL string, r io.Reader) ([]string, error) {
+func (g *graph) Extract(pageURL string, _ io.Reader) ([]string, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.extracted = append(g.extracted, pageURL)
@@ -640,7 +640,7 @@ func newFakeStore(existing ...string) *fakeStore {
 	return s
 }
 
-func (s *fakeStore) Exists(ctx context.Context, rawURL string) (bool, error) {
+func (s *fakeStore) Exists(_ context.Context, rawURL string) (bool, error) {
 	if s.existsErr != nil {
 		return false, s.existsErr
 	}
@@ -650,7 +650,7 @@ func (s *fakeStore) Exists(ctx context.Context, rawURL string) (bool, error) {
 	return ok, nil
 }
 
-func (s *fakeStore) Save(ctx context.Context, page Page) error {
+func (s *fakeStore) Save(_ context.Context, page Page) error {
 	if s.saveErr != nil {
 		return s.saveErr
 	}

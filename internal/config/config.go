@@ -13,7 +13,7 @@ import (
 // LoadEnv reads path and sets variables that are not already in the environment.
 // A missing file is not an error. Values already set in the process win, so a
 // shell variable overrides the file.
-func LoadEnv(path string) error {
+func LoadEnv(path string) (err error) {
 	f, err := os.Open(path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -21,7 +21,11 @@ func LoadEnv(path string) error {
 		}
 		return err
 	}
-	defer f.Close()
+	defer func() {
+		if cerr := f.Close(); cerr != nil && err == nil {
+			err = cerr
+		}
+	}()
 
 	vars, err := Parse(f)
 	if err != nil {
@@ -31,7 +35,7 @@ func LoadEnv(path string) error {
 		if _, exists := os.LookupEnv(key); exists {
 			continue
 		}
-		if err := os.Setenv(key, value); err != nil {
+		if err = os.Setenv(key, value); err != nil {
 			return err
 		}
 	}

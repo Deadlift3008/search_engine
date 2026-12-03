@@ -50,7 +50,7 @@ func (c *Client) Fetch(ctx context.Context, rawURL string) (io.ReadCloser, strin
 	resp, err := c.http.Do(req)
 	if err != nil {
 		if resp != nil && resp.Body != nil {
-			resp.Body.Close()
+			_ = resp.Body.Close()
 		}
 		return nil, "", 0, err
 	}
@@ -76,5 +76,5 @@ func (c *Client) Fetch(ctx context.Context, rawURL string) (io.ReadCloser, strin
 
 func discard(resp *http.Response) {
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 8<<10))
-	resp.Body.Close()
+	_ = resp.Body.Close()
 }
