@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"flag"
 	"log"
 	"os"
 
@@ -15,6 +14,12 @@ import (
 	"search_engine/internal/parser"
 	"search_engine/internal/source/wikipedia"
 	"search_engine/internal/storage/postgres"
+)
+
+const (
+	defaultDepth   = 2
+	defaultPages   = 100
+	defaultWorkers = 4
 )
 
 var errDatabaseURL = errors.New("DATABASE_URL is required")
@@ -30,13 +35,8 @@ func run() error {
 		return err
 	}
 
-	depth := flag.Int("depth", 2, "maximum crawl depth; 0 fetches only the seed (env CRAWL_DEPTH)")
-	pages := flag.Int("pages", 100, "maximum number of pages to fetch (env CRAWL_MAX_PAGES)")
-	workers := flag.Int("workers", 4, "number of concurrent workers (env CRAWL_WORKERS)")
-	seed := flag.String("seed", wikipedia.SeedURL, "page to start from (env CRAWL_SEED_URL)")
-	flag.Parse()
-
-	if err := applyEnv(depth, pages, workers, seed); err != nil {
+	seed, depth, pages, workers, err := crawlSettings()
+	if err != nil {
 		return err
 	}
 	dsn, ok := config.LookupString("DATABASE_URL")
@@ -56,51 +56,49 @@ func run() error {
 		parser.New(wikipedia.ArticleLink),
 		crawler.Options{
 			MaxDepth: depth,
-			MaxPages: *pages,
-			Workers:  *workers,
+			MaxPages: pages,
+			Workers:  workers,
 			Out:      os.Stdout,
 			Store:    pageStore{db: postgres.New(pool)},
 		},
 	)
-	return c.Crawl(*seed)
+	return c.Crawl(seed)
 }
 
-// applyEnv fills flags that were not set on the command line from the environment.
-// An explicit flag wins over .env and the process environment.
-func applyEnv(depth, pages, workers *int, seed *string) error {
-	if !flagSet("depth") {
-		value, ok, err := config.LookupInt("CRAWL_DEPTH")
-		if err != nil {
-			return err
-		}
-		if ok {
-			*depth = value
-		}
+// crawlSettings reads the crawl limits from the environment.
+// A missing value keeps the default. CRAWL_DEPTH=0 is kept, because it means "seed only".
+func crawlSettings() (seed string, depth *int, pages, workers int, err error) {
+	seed = wikipedia.SeedURL
+	if value, ok := config.LookupString("CRAWL_SEED_URL"); ok {
+		seed = value
 	}
-	if !flagSet("pages") {
-		value, ok, err := config.LookupInt("CRAWL_MAX_PAGES")
-		if err != nil {
-			return err
-		}
-		if ok {
-			*pages = value
-		}
+
+	depthValue, ok, err := config.LookupInt("CRAWL_DEPTH")
+	if err != nil {
+		return "", nil, 0, 0, err
 	}
-	if !flagSet("workers") {
-		value, ok, err := config.LookupInt("CRAWL_WORKERS")
-		if err != nil {
-			return err
-		}
-		if ok {
-			*workers = value
-		}
+	if !ok {
+		depthValue = defaultDepth
 	}
-	if !flagSet("seed") {
-		if value, ok := config.LookupString("CRAWL_SEED_URL"); ok {
-			*seed = value
-		}
+	depth = &depthValue
+
+	pages, err = intOr("CRAWL_MAX_PAGES", defaultPages)
+	if err != nil {
+		return "", nil, 0, 0, err
 	}
-	return nil
+	workers, err = intOr("CRAWL_WORKERS", defaultWorkers)
+	if err != nil {
+		return "", nil, 0, 0, err
+	}
+	return seed, depth, pages, workers, nil
+}
+
+func intOr(key string, fallback int) (int, error) {
+	value, ok, err := config.LookupInt(key)
+	if err != nil || !ok {
+		return fallback, err
+	}
+	return value, nil
 }
 
 type pageStore struct {
@@ -118,14 +116,4 @@ func (s pageStore) Save(ctx context.Context, page crawler.Page) error {
 		HTML:   page.HTML,
 		Status: page.Status,
 	})
-}
-
-func flagSet(name string) bool {
-	set := false
-	flag.Visit(func(f *flag.Flag) {
-		if f.Name == name {
-			set = true
-		}
-	})
-	return set
 }
