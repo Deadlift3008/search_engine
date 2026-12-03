@@ -10,7 +10,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
 
-	"search_engine/internal/config"
+	"search_engine/crawler/internal/config"
 )
 
 func main() {

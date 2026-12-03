@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"search_engine/internal/source/wikipedia"
+	"search_engine/crawler/internal/source/wikipedia"
 )
 
 func TestExtractWikipediaArticles(t *testing.T) {

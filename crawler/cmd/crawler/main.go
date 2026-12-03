@@ -8,12 +8,12 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"search_engine/internal/config"
-	"search_engine/internal/crawler"
-	"search_engine/internal/httpclient"
-	"search_engine/internal/parser"
-	"search_engine/internal/source/wikipedia"
-	"search_engine/internal/storage/postgres"
+	"search_engine/crawler/internal/config"
+	"search_engine/crawler/internal/crawler"
+	"search_engine/crawler/internal/httpclient"
+	"search_engine/crawler/internal/parser"
+	"search_engine/crawler/internal/source/wikipedia"
+	"search_engine/crawler/internal/storage/postgres"
 )
 
 const (

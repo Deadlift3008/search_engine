@@ -1,4 +1,4 @@
-module search_engine
+module search_engine/crawler
 
 go 1.23.0
 

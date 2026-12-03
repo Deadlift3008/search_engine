@@ -10,7 +10,7 @@ import (
 	"log"
 	"os"
 
-	"search_engine/internal/workerpool"
+	"search_engine/crawler/internal/workerpool"
 )
 
 const (
