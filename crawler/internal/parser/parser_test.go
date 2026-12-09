@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"search_engine/crawler/internal/source"
 	"search_engine/crawler/internal/source/wikipedia"
 )
 
@@ -113,35 +114,12 @@ func TestExtractErrors(t *testing.T) {
 
 // exampleGuide is a stand-in for a non-Wikipedia source.
 func exampleGuide(base *url.URL, href string) (string, bool) {
-	href = strings.TrimSpace(href)
-	if href == "" {
-		return "", false
-	}
-	ref, err := url.Parse(href)
-	if err != nil || ref.RawQuery != "" || ref.ForceQuery {
-		return "", false
-	}
-	var resolved *url.URL
-	switch {
-	case ref.IsAbs():
-		resolved = ref
-	case base == nil:
-		return "", false
-	default:
-		resolved = base.ResolveReference(ref)
-	}
-	if resolved.Scheme != "https" || resolved.Host != "docs.example" {
-		return "", false
-	}
-	cleaned := resolved.EscapedPath()
-	const prefix = "/guide/"
-	if !strings.HasPrefix(cleaned, prefix) {
-		return "", false
-	}
-	title := strings.TrimPrefix(cleaned, prefix)
-	if title == "" || strings.Contains(title, "/") || strings.Contains(title, ":") {
-		return "", false
-	}
-	u := url.URL{Scheme: "https", Host: "docs.example", Path: cleaned}
-	return u.String(), true
+	return source.Match(base, href, source.Rule{
+		Host:       "docs.example",
+		PathPrefix: "/guide/",
+		Scheme:     "https",
+		MatchPath: func(title string) bool {
+			return title != "" && !strings.Contains(title, "/") && !strings.Contains(title, ":")
+		},
+	})
 }
