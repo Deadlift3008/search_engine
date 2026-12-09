@@ -49,23 +49,24 @@ func (p *Parser) Extract(pageURL string, r io.Reader) ([]string, error) {
 
 	var links []string
 	seen := make(map[string]struct{})
-	var walk func(*html.Node)
-	walk = func(n *html.Node) {
-		if n.Type == html.ElementNode && n.Data == "a" {
-			if href, ok := anchorHref(n); ok {
-				if canonical, ok := p.accept(base, href); ok {
-					if _, exists := seen[canonical]; !exists {
-						seen[canonical] = struct{}{}
-						links = append(links, canonical)
-					}
-				}
-			}
+	for n := doc; n != nil; n = nextNode(n, doc) {
+		if n.Type != html.ElementNode || n.Data != "a" {
+			continue
 		}
-		for child := n.FirstChild; child != nil; child = child.NextSibling {
-			walk(child)
+		href, ok := anchorHref(n)
+		if !ok {
+			continue
 		}
+		canonical, ok := p.accept(base, href)
+		if !ok {
+			continue
+		}
+		if _, exists := seen[canonical]; exists {
+			continue
+		}
+		seen[canonical] = struct{}{}
+		links = append(links, canonical)
 	}
-	walk(doc)
 	return links, nil
 }
 
@@ -95,31 +96,38 @@ func (p *Parser) Accept(rawURL string) (string, bool) {
 	return p.accept(nil, rawURL)
 }
 
-func findTitle(n *html.Node) (string, bool) {
-	if n.Type == html.ElementNode && n.Data == "title" {
-		return textContent(n), true
-	}
-	for child := n.FirstChild; child != nil; child = child.NextSibling {
-		if text, ok := findTitle(child); ok {
-			return text, true
+func findTitle(root *html.Node) (string, bool) {
+	for n := root; n != nil; n = nextNode(n, root) {
+		if n.Type == html.ElementNode && n.Data == "title" {
+			return textContent(n), true
 		}
 	}
 	return "", false
 }
 
-func textContent(n *html.Node) string {
+func textContent(root *html.Node) string {
 	var b strings.Builder
-	var walk func(*html.Node)
-	walk = func(node *html.Node) {
-		if node.Type == html.TextNode {
-			b.WriteString(node.Data)
-		}
-		for child := node.FirstChild; child != nil; child = child.NextSibling {
-			walk(child)
+	for n := root; n != nil; n = nextNode(n, root) {
+		if n.Type == html.TextNode {
+			b.WriteString(n.Data)
 		}
 	}
-	walk(n)
 	return b.String()
+}
+
+// nextNode returns the next node in document order within root.
+// Children are visited before the following sibling, and the walk stops at root.
+func nextNode(n, root *html.Node) *html.Node {
+	if n.FirstChild != nil {
+		return n.FirstChild
+	}
+	for n != root && n != nil {
+		if n.NextSibling != nil {
+			return n.NextSibling
+		}
+		n = n.Parent
+	}
+	return nil
 }
 
 func anchorHref(n *html.Node) (string, bool) {
