@@ -10,12 +10,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"search_engine/indexer/internal/config"
+	"search_engine/indexer/internal/crawlerapi"
 	"search_engine/indexer/internal/elastic"
 	"search_engine/indexer/internal/indexer"
-	"search_engine/indexer/internal/storage/postgres"
 )
 
 func main() {
@@ -36,41 +34,39 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	pool, err := pgxpool.New(ctx, settings.databaseURL)
+	api, err := crawlerapi.New(settings.crawlerAPI)
 	if err != nil {
 		return err
 	}
-	defer pool.Close()
-
-	client, err := elastic.New(settings.elasticsearchURL, settings.indexName)
+	search, err := elastic.New(settings.elasticsearchURL, settings.indexName)
 	if err != nil {
 		return err
 	}
 	svc := &indexer.Service{
-		Store:        pgStore{db: postgres.New(pool)},
-		Index:        esIndex{client: client},
-		Workers:      settings.workers,
-		BatchSize:    settings.batchSize,
-		PollInterval: settings.pollInterval,
-		Lease:        settings.lease,
+		Source:      apiSource{client: api},
+		Index:       esIndex{client: search},
+		Workers:     settings.workers,
+		BatchSize:   settings.batchSize,
+		BackoffBase: settings.backoffBase,
+		BackoffMax:  settings.backoffMax,
 	}
 	return svc.Run(ctx)
 }
 
 type settings struct {
-	databaseURL      string
+	crawlerAPI       string
 	elasticsearchURL string
 	indexName        string
 	batchSize        int
 	workers          int
-	pollInterval     time.Duration
-	lease            time.Duration
+	backoffBase      time.Duration
+	backoffMax       time.Duration
 }
 
 func loadSettings() (settings, error) {
-	dsn, ok := config.LookupString("DATABASE_URL")
+	apiURL, ok := config.LookupString("CRAWLER_API_URL")
 	if !ok {
-		return settings{}, errors.New("DATABASE_URL is required")
+		return settings{}, errors.New("CRAWLER_API_URL is required")
 	}
 	esURL, ok := config.LookupString("ELASTICSEARCH_URL")
 	if !ok {
@@ -88,22 +84,25 @@ func loadSettings() (settings, error) {
 	if err != nil {
 		return settings{}, err
 	}
-	poll, err := positiveDuration("INDEX_POLL_INTERVAL", 2*time.Second)
+	base, err := positiveDuration("INDEX_BACKOFF_BASE", 200*time.Millisecond)
 	if err != nil {
 		return settings{}, err
 	}
-	lease, err := positiveDuration("INDEX_LEASE", 5*time.Minute)
+	maxWait, err := positiveDuration("INDEX_BACKOFF_MAX", 30*time.Second)
 	if err != nil {
 		return settings{}, err
+	}
+	if maxWait < base {
+		return settings{}, errors.New("INDEX_BACKOFF_MAX must be >= INDEX_BACKOFF_BASE")
 	}
 	return settings{
-		databaseURL:      dsn,
+		crawlerAPI:       apiURL,
 		elasticsearchURL: esURL,
 		indexName:        indexName,
 		batchSize:        batchSize,
 		workers:          workers,
-		pollInterval:     poll,
-		lease:            lease,
+		backoffBase:      base,
+		backoffMax:       maxWait,
 	}, nil
 }
 
@@ -135,28 +134,36 @@ func positiveDuration(key string, fallback time.Duration) (time.Duration, error)
 	return d, nil
 }
 
-type pgStore struct {
-	db *postgres.Store
+type apiSource struct {
+	client *crawlerapi.Client
 }
 
-func (s pgStore) Claim(ctx context.Context, batch int, lease time.Duration) ([]indexer.Page, error) {
-	rows, err := s.db.Claim(ctx, batch, lease)
+func (s apiSource) Deliver(ctx context.Context, limit int) ([]indexer.Page, error) {
+	rows, err := s.client.Deliver(ctx, limit)
 	if err != nil {
 		return nil, err
 	}
 	pages := make([]indexer.Page, len(rows))
 	for i, row := range rows {
-		pages[i] = indexer.Page{ID: row.ID, URL: row.URL, HTML: row.HTML}
+		pages[i] = indexer.Page{ID: row.ID, URL: row.URL, HTML: row.HTML, Attempt: row.Attempt}
 	}
 	return pages, nil
 }
 
-func (s pgStore) MarkIndexed(ctx context.Context, ids []int64) error {
-	return s.db.MarkIndexed(ctx, ids)
+func (s apiSource) Ack(ctx context.Context, pages []indexer.Ack) error {
+	return s.client.Ack(ctx, refs(pages))
 }
 
-func (s pgStore) MarkFailed(ctx context.Context, ids []int64) error {
-	return s.db.MarkFailed(ctx, ids)
+func (s apiSource) Fail(ctx context.Context, pages []indexer.Ack) error {
+	return s.client.Fail(ctx, refs(pages))
+}
+
+func refs(pages []indexer.Ack) []crawlerapi.Ref {
+	out := make([]crawlerapi.Ref, len(pages))
+	for i, page := range pages {
+		out[i] = crawlerapi.Ref{ID: page.ID, Attempt: page.Attempt}
+	}
+	return out
 }
 
 type esIndex struct {

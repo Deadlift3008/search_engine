@@ -48,8 +48,24 @@ make lint
 
 `make lint` запускает golangci-lint v2. Бинарь должен быть в `PATH`.
 
-`make test` запускает `go test -race ./...`. Интеграционный тест базы выполняется только если `DATABASE_URL` задан в окружении. Сквозной тест конвейера дополнительно требует `KAFKA_BROKERS`.
+`make test` запускает `go test -race ./...`. Интеграционные тесты базы, включая `TestDeliveryAPI`, выполняются только если `DATABASE_URL` задан в окружении. Сквозной тест конвейера дополнительно требует `KAFKA_BROKERS`.
 
 Параметры обхода задаются в `.env`: `CRAWL_SEED_URL`, `CRAWL_DEPTH`, `CRAWL_MAX_PAGES`, `CRAWL_ROLE`. Значения по умолчанию: сид Elasticsearch, глубина 2, 100 страниц, роль `both`.
 
-`make fetch` и `make parse` запускают только одну роль. Несколько таких процессов входят в группы `crawler-fetch` и `crawler-parse` и делят топики `crawl.urls` и `crawl.pages`.
+`make fetch` и `make parse` запускают только одну роль и не занимают HTTP-порт. Несколько таких процессов входят в группы `crawler-fetch` и `crawler-parse` и делят топики `crawl.urls` и `crawl.pages`.
+
+## Выдача страниц
+
+Краулер отдаёт сохранённые страницы наружу и не знает, что с ними делают дальше. `make run` и `make api` слушают `CRAWLER_HTTP_ADDR` (по умолчанию `:8081`).
+
+`POST /v1/pages/deliver` с `{"limit":30}` отдаёт ещё не переданные страницы: `id`, `url`, `html`, `attempt`. Параллельные запросы получают разные строки через `FOR UPDATE SKIP LOCKED`. Страница переходит в `leased`. Получатель отвечает `POST /v1/pages/ack` или `POST /v1/pages/fail` с тем же `id` и `attempt`. Старый `attempt` после повторной выдачи ничего не меняет.
+
+| status | смысл |
+| --- | --- |
+| pending | ещё не отдавали |
+| leased | отдали и ждём ack, время в `leased_at` |
+| failed | получатель отклонил, попытки ещё есть |
+| delivered | ack принят, время в `delivered_at` |
+| exhausted | попытки кончились, страница больше не выдаётся |
+
+Каждая выдача увеличивает `delivery_attempts`. Лимит `CRAWL_DELIVERY_MAX_ATTEMPTS` по умолчанию 5: последняя неудача ставит `exhausted`. Reaper раз в `CRAWL_REAPER_INTERVAL` (30s) забирает `leased` старше `CRAWL_DELIVERY_LEASE` (5m). Если попытки остались, строка снова `pending`, иначе `exhausted`.
