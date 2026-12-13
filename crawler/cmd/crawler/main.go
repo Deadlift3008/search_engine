@@ -5,14 +5,19 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
+	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"search_engine/crawler/internal/config"
 	"search_engine/crawler/internal/crawler"
+	"search_engine/crawler/internal/delivery"
 	"search_engine/crawler/internal/httpclient"
 	"search_engine/crawler/internal/parser"
 	"search_engine/crawler/internal/queue"
@@ -30,6 +35,10 @@ const (
 	defaultFetchGroup = "crawler-fetch"
 	defaultParseGroup = "crawler-parse"
 	defaultRole       = "both"
+
+	defaultLease          = 5 * time.Minute
+	defaultMaxAttempts    = 5
+	defaultReaperInterval = 30 * time.Second
 )
 
 var errDatabaseURL = errors.New("DATABASE_URL is required")
@@ -53,6 +62,10 @@ func run() error {
 		return errDatabaseURL
 	}
 
+	if settings.role == "api" && settings.httpAddr == "" {
+		return errors.New("CRAWLER_HTTP_ADDR is required")
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -62,58 +75,110 @@ func run() error {
 	}
 	defer pool.Close()
 
-	topics, err := queue.New(settings.brokers)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = topics.Close() }()
-
 	store := postgres.New(pool)
-	state := dbState{db: store}
-	extract := parser.New(wikipedia.ArticleLink)
-	fetch := &crawler.FetchWorker{
-		Fetcher:    httpclient.New(),
-		Accept:     extract.Accept,
-		State:      state,
-		Publisher:  topics,
-		PagesTopic: settings.pagesTopic,
-		Out:        os.Stdout,
-	}
-	parse := &crawler.ParseWorker{
-		Extractor: extract,
-		State:     state,
-		Publisher: topics,
-		URLsTopic: settings.urlsTopic,
-	}
-
-	if settings.role == "fetch" || settings.role == "both" {
-		if err := startFetch(ctx, state, topics, settings); err != nil {
+	var topics *queue.Kafka
+	if settings.role != "api" {
+		topics, err = queue.New(settings.brokers)
+		if err != nil {
 			return err
+		}
+		defer func() { _ = topics.Close() }()
+
+		state := dbState{db: store}
+		if settings.role == "fetch" || settings.role == "both" {
+			if err := startFetch(ctx, state, topics, settings); err != nil {
+				return err
+			}
 		}
 	}
 
-	errCh := make(chan error, 2)
-	running := 0
-	if settings.role == "fetch" || settings.role == "both" {
-		running++
-		go func() {
-			errCh <- topics.Consume(ctx, settings.urlsTopic, settings.fetchGroup, fetch.Handle)
-		}()
-	}
-	if settings.role == "parse" || settings.role == "both" {
-		running++
-		go func() {
-			errCh <- topics.Consume(ctx, settings.pagesTopic, settings.parseGroup, parse.Handle)
-		}()
-	}
-	var first error
-	for i := 0; i < running; i++ {
-		if err := <-errCh; err != nil && first == nil {
-			first = err
+	errCh := make(chan error, 1)
+	report := func(err error) {
+		if err == nil {
+			return
+		}
+		select {
+		case errCh <- err:
+			stop()
+		default:
 			stop()
 		}
 	}
-	return first
+
+	var wg sync.WaitGroup
+	if settings.httpAddr != "" {
+		srv := &http.Server{
+			Addr:              settings.httpAddr,
+			Handler:           delivery.NewHandler(store, settings.maxAttempts),
+			ReadHeaderTimeout: 5 * time.Second,
+			BaseContext:       func(net.Listener) context.Context { return ctx },
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			err := srv.ListenAndServe()
+			if err != nil && !errors.Is(err, http.ErrServerClosed) {
+				report(err)
+			}
+		}()
+		go func() {
+			<-ctx.Done()
+			shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := srv.Shutdown(shutCtx); err != nil {
+				log.Printf("http shutdown: %v", err)
+			}
+		}()
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := delivery.RunReaper(ctx, store, settings.reaperEvery, settings.lease, settings.maxAttempts); err != nil {
+				report(err)
+			}
+		}()
+	}
+
+	if settings.role != "api" {
+		state := dbState{db: store}
+		extract := parser.New(wikipedia.ArticleLink)
+		fetch := &crawler.FetchWorker{
+			Fetcher:    httpclient.New(),
+			Accept:     extract.Accept,
+			State:      state,
+			Publisher:  topics,
+			PagesTopic: settings.pagesTopic,
+			Out:        os.Stdout,
+		}
+		parse := &crawler.ParseWorker{
+			Extractor: extract,
+			State:     state,
+			Publisher: topics,
+			URLsTopic: settings.urlsTopic,
+		}
+		if settings.role == "fetch" || settings.role == "both" {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				report(topics.Consume(ctx, settings.urlsTopic, settings.fetchGroup, fetch.Handle))
+			}()
+		}
+		if settings.role == "parse" || settings.role == "both" {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				report(topics.Consume(ctx, settings.pagesTopic, settings.parseGroup, parse.Handle))
+			}()
+		}
+	}
+
+	<-ctx.Done()
+	wg.Wait()
+	select {
+	case err := <-errCh:
+		return err
+	default:
+		return nil
+	}
 }
 
 func startFetch(ctx context.Context, state crawler.State, topics *queue.Kafka, settings settings) error {
@@ -131,15 +196,19 @@ func startFetch(ctx context.Context, state crawler.State, topics *queue.Kafka, s
 }
 
 type settings struct {
-	seed       string
-	depth      int
-	pages      int
-	role       string
-	brokers    string
-	urlsTopic  string
-	pagesTopic string
-	fetchGroup string
-	parseGroup string
+	seed        string
+	depth       int
+	pages       int
+	role        string
+	brokers     string
+	urlsTopic   string
+	pagesTopic  string
+	fetchGroup  string
+	parseGroup  string
+	httpAddr    string
+	lease       time.Duration
+	maxAttempts int
+	reaperEvery time.Duration
 }
 
 func crawlSettings() (settings, error) {
@@ -178,9 +247,9 @@ func crawlSettings() (settings, error) {
 		cfg.role = value
 	}
 	switch cfg.role {
-	case "fetch", "parse", "both":
+	case "fetch", "parse", "both", "api":
 	default:
-		return settings{}, fmt.Errorf("CRAWL_ROLE must be fetch, parse, or both")
+		return settings{}, fmt.Errorf("CRAWL_ROLE must be fetch, parse, both, or api")
 	}
 	if value, ok := config.LookupString("KAFKA_BROKERS"); ok {
 		cfg.brokers = value
@@ -197,7 +266,36 @@ func crawlSettings() (settings, error) {
 	if value, ok := config.LookupString("KAFKA_GROUP_PARSE"); ok {
 		cfg.parseGroup = value
 	}
+	if value, ok := config.LookupString("CRAWLER_HTTP_ADDR"); ok {
+		cfg.httpAddr = value
+	}
+	cfg.lease, err = durationOr("CRAWL_DELIVERY_LEASE", defaultLease)
+	if err != nil {
+		return settings{}, err
+	}
+	cfg.maxAttempts, err = intOr("CRAWL_DELIVERY_MAX_ATTEMPTS", defaultMaxAttempts)
+	if err != nil {
+		return settings{}, err
+	}
+	if cfg.maxAttempts < 1 {
+		return settings{}, fmt.Errorf("CRAWL_DELIVERY_MAX_ATTEMPTS must be positive")
+	}
+	cfg.reaperEvery, err = durationOr("CRAWL_REAPER_INTERVAL", defaultReaperInterval)
+	if err != nil {
+		return settings{}, err
+	}
 	return cfg, nil
+}
+
+func durationOr(key string, fallback time.Duration) (time.Duration, error) {
+	value, ok, err := config.LookupDuration(key)
+	if err != nil || !ok {
+		return fallback, err
+	}
+	if value <= 0 {
+		return 0, fmt.Errorf("%s must be positive", key)
+	}
+	return value, nil
 }
 
 func intOr(key string, fallback int) (int, error) {

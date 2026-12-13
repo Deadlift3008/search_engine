@@ -1,0 +1,231 @@
+package indexer_test
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"search_engine/indexer/internal/crawlerapi"
+	"search_engine/indexer/internal/elastic"
+	"search_engine/indexer/internal/extract"
+	"search_engine/indexer/internal/indexer"
+)
+
+func TestIndexPipeline(t *testing.T) {
+	esURL := os.Getenv("ELASTICSEARCH_URL")
+	if esURL == "" {
+		t.Skip("ELASTICSEARCH_URL is not set")
+	}
+
+	const firstHTML = `<!DOCTYPE html><html><head><title> Alpha  Title </title>` +
+		`<style>p { color: red; }</style></head><body>` +
+		`<script>secret()</script><p>Hello</p> <b>world</b></body></html>`
+	const secondHTML = `<html><head><title>Beta</title></head><body><p>Second page</p></body></html>`
+
+	var mu sync.Mutex
+	var acks []crawlerapi.Ref
+	pending := []crawlerapi.Page{
+		{ID: 1, URL: "https://example.test/indexer/one", HTML: firstHTML, Attempt: 1},
+		{ID: 2, URL: "https://example.test/indexer/two", HTML: secondHTML, Attempt: 1},
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if err := r.Body.Close(); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		switch r.URL.Path {
+		case "/v1/pages/deliver":
+			mu.Lock()
+			pages := pending
+			pending = nil
+			mu.Unlock()
+			if pages == nil {
+				pages = []crawlerapi.Page{}
+			}
+			writeJSON(w, map[string]any{"pages": pages})
+		case "/v1/pages/ack":
+			var payload struct {
+				Pages []crawlerapi.Ref `json:"pages"`
+			}
+			if err := json.Unmarshal(body, &payload); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			mu.Lock()
+			acks = append(acks, payload.Pages...)
+			mu.Unlock()
+			writeJSON(w, map[string]bool{"ok": true})
+		case "/v1/pages/fail":
+			writeJSON(w, map[string]bool{"ok": true})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	id := time.Now().UnixNano()
+	indexName := "wiki_pages_it_" + strconv.FormatInt(id, 10)
+	search, err := elastic.New(esURL, indexName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := search.DeleteIndex(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
+	api, err := crawlerapi.New(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := &indexer.Service{
+		Source:      apiSource{client: api},
+		Index:       esIndex{client: search},
+		Workers:     1,
+		BatchSize:   10,
+		BackoffBase: 20 * time.Millisecond,
+		BackoffMax:  50 * time.Millisecond,
+		Rand:        func(int64) int64 { return 0 },
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- svc.Run(ctx)
+	}()
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		mu.Lock()
+		n := len(acks)
+		mu.Unlock()
+		if n == 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for ack")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+
+	title, body, err := extract.Document(strings.NewReader(firstHTML))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if title != "Alpha  Title" || strings.Contains(body, "secret") || strings.Contains(body, "color") {
+		t.Fatalf("title=%q body=%q", title, body)
+	}
+	assertDoc(t, search, 1, "https://example.test/indexer/one", title, body)
+	secondTitle, secondBody, err := extract.Document(strings.NewReader(secondHTML))
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertDoc(t, search, 2, "https://example.test/indexer/two", secondTitle, secondBody)
+
+	again, cancelAgain := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancelAgain()
+	if err := svc.Run(again); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	if len(acks) != 2 {
+		t.Fatalf("acks = %d after the second run", len(acks))
+	}
+	mu.Unlock()
+	assertDoc(t, search, 1, "https://example.test/indexer/one", title, body)
+}
+
+func assertDoc(t *testing.T, client *elastic.Client, id int64, rawURL, title, body string) {
+	t.Helper()
+	doc, version, found, err := client.Get(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !found {
+		t.Fatalf("document %d was not found", id)
+	}
+	if doc.ID != id || doc.URL != rawURL || doc.Title != title || doc.Body != body || version != 1 {
+		t.Fatalf("doc = %+v version=%d", doc, version)
+	}
+}
+
+func writeJSON(w http.ResponseWriter, body any) {
+	w.Header().Set("Content-Type", "application/json")
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(body); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+	}
+}
+
+type apiSource struct {
+	client *crawlerapi.Client
+}
+
+func (s apiSource) Deliver(ctx context.Context, limit int) ([]indexer.Page, error) {
+	rows, err := s.client.Deliver(ctx, limit)
+	if err != nil {
+		return nil, err
+	}
+	pages := make([]indexer.Page, len(rows))
+	for i, row := range rows {
+		pages[i] = indexer.Page{ID: row.ID, URL: row.URL, HTML: row.HTML, Attempt: row.Attempt}
+	}
+	return pages, nil
+}
+
+func (s apiSource) Ack(ctx context.Context, pages []indexer.Ack) error {
+	return s.client.Ack(ctx, refs(pages))
+}
+
+func (s apiSource) Fail(ctx context.Context, pages []indexer.Ack) error {
+	return s.client.Fail(ctx, refs(pages))
+}
+
+func refs(pages []indexer.Ack) []crawlerapi.Ref {
+	out := make([]crawlerapi.Ref, len(pages))
+	for i, page := range pages {
+		out[i] = crawlerapi.Ref{ID: page.ID, Attempt: page.Attempt}
+	}
+	return out
+}
+
+type esIndex struct {
+	client *elastic.Client
+}
+
+func (e esIndex) EnsureIndex(ctx context.Context) error {
+	return e.client.EnsureIndex(ctx)
+}
+
+func (e esIndex) Bulk(ctx context.Context, docs []indexer.Document) ([]indexer.BulkResult, error) {
+	payload := make([]elastic.Document, len(docs))
+	for i, doc := range docs {
+		payload[i] = elastic.Document{ID: doc.ID, URL: doc.URL, Title: doc.Title, Body: doc.Body}
+	}
+	items, err := e.client.Bulk(ctx, payload)
+	if err != nil {
+		return nil, err
+	}
+	results := make([]indexer.BulkResult, len(items))
+	for i, item := range items {
+		results[i] = indexer.BulkResult{ID: item.ID, OK: item.OK, Reason: item.Reason}
+	}
+	return results, nil
+}
