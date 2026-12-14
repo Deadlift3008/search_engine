@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/labstack/echo/v4"
+
 	"search_engine/searchapi/internal/config"
 	"search_engine/searchapi/internal/elastic"
 	"search_engine/searchapi/internal/httpapi"
@@ -46,15 +48,16 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	srv := &http.Server{
-		Addr:              addr,
-		Handler:           httpapi.NewHandler(engine{client: client}),
-		ReadHeaderTimeout: 5 * time.Second,
-		BaseContext:       func(net.Listener) context.Context { return ctx },
-	}
+	e := httpapi.New(engine{client: client})
+	e.Server.ReadHeaderTimeout = 5 * time.Second
+	e.Server.BaseContext = func(net.Listener) context.Context { return ctx }
+	return serve(ctx, stop, e, addr)
+}
+
+func serve(ctx context.Context, stop context.CancelFunc, e *echo.Echo, addr string) error {
 	errCh := make(chan error, 1)
 	go func() {
-		err := srv.ListenAndServe()
+		err := e.Start(addr)
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 			stop()
@@ -67,7 +70,7 @@ func run() error {
 	}
 	shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	return srv.Shutdown(shutCtx)
+	return e.Shutdown(shutCtx)
 }
 
 type engine struct {
