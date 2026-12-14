@@ -52,8 +52,12 @@ func (h handler) deliver(w http.ResponseWriter, r *http.Request) {
 	}
 	pages, err := h.store.Deliver(r.Context(), req.Limit, h.maxAttempts)
 	if err != nil {
+		log.Printf("deliver: %v", err)
 		writeError(w, http.StatusInternalServerError, err)
 		return
+	}
+	if len(pages) > 0 {
+		log.Printf("deliver pages=%d limit=%d", len(pages), req.Limit)
 	}
 	out := make([]pageBody, 0, len(pages))
 	for _, page := range pages {
@@ -81,8 +85,12 @@ func (h handler) export(w http.ResponseWriter, r *http.Request) {
 	}
 	pages, err := h.store.Export(r.Context(), req.AfterID, req.Limit)
 	if err != nil {
+		log.Printf("export: %v", err)
 		writeError(w, http.StatusInternalServerError, err)
 		return
+	}
+	if len(pages) > 0 {
+		log.Printf("export pages=%d limit=%d after_id=%d", len(pages), req.Limit, req.AfterID)
 	}
 	out := make([]pageBody, 0, len(pages))
 	for _, page := range pages {
@@ -98,8 +106,12 @@ func (h handler) ack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.store.Ack(r.Context(), refs); err != nil {
+		log.Printf("ack: %v", err)
 		writeError(w, http.StatusInternalServerError, err)
 		return
+	}
+	if len(refs) > 0 {
+		log.Printf("ack pages=%d", len(refs))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
@@ -111,8 +123,12 @@ func (h handler) fail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.store.Fail(r.Context(), refs, h.maxAttempts); err != nil {
+		log.Printf("fail: %v", err)
 		writeError(w, http.StatusInternalServerError, err)
 		return
+	}
+	if len(refs) > 0 {
+		log.Printf("fail pages=%d", len(refs))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
@@ -163,11 +179,15 @@ func writeError(w http.ResponseWriter, status int, err error) {
 // RunReaper releases expired leases until ctx is cancelled.
 func RunReaper(ctx context.Context, store *postgres.Store, interval, lease time.Duration, maxAttempts int) error {
 	for {
-		if _, err := store.Reap(ctx, lease, maxAttempts); err != nil {
+		n, err := store.Reap(ctx, lease, maxAttempts)
+		if err != nil {
 			if ctx.Err() != nil {
 				return nil
 			}
 			return err
+		}
+		if n > 0 {
+			log.Printf("reaped %d", n)
 		}
 		if err := wait(ctx, interval); err != nil {
 			return nil

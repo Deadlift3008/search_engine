@@ -44,6 +44,9 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	log.SetPrefix("indexer: ")
+	log.Printf("crawler=%s elasticsearch=%s index=%s workers=%d batch=%d",
+		settings.crawlerAPI, settings.elasticsearchURL, settings.indexName, settings.workers, settings.batchSize)
 	switch {
 	case len(os.Args) == 1:
 		svc := &indexer.Service{

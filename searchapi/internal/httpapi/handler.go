@@ -53,16 +53,18 @@ func handleSearch(search Searcher) echo.HandlerFunc {
 	return func(c echo.Context) error {
 		query, from, size, err := parseQuery(c)
 		if err != nil {
+			log.Printf("bad request: %v", err)
 			return c.JSON(http.StatusBadRequest, errorResponse{Error: err.Error()})
 		}
 		hits, err := search.Search(c.Request().Context(), query, from, size)
 		if err != nil {
-			log.Printf("search: %v", err)
+			log.Printf("elasticsearch: %v", err)
 			return c.JSON(http.StatusBadGateway, errorResponse{Error: "search failed"})
 		}
 		if hits == nil {
 			hits = []Hit{}
 		}
+		log.Printf("q=%q from=%d size=%d hits=%d", query, from, size, len(hits))
 		return c.JSON(http.StatusOK, searchResponse{Hits: hits})
 	}
 }

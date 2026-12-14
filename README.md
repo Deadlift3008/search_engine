@@ -43,11 +43,13 @@ docker compose up --build -d
 
 Первая сборка скачивает образы и компилирует три сервиса. Миграции применяет одноразовый контейнер `migrate`, затем стартуют `crawler-fetch`, `crawler-parse`, `crawler-api`, `indexer` и `searchapi`.
 
-Логи загрузки и индексации:
+Логи всех сервисов:
 
 ```bash
-docker compose logs -f crawler-fetch indexer
+docker compose logs -f crawler-fetch crawler-parse crawler-api indexer searchapi
 ```
+
+По ним видно ход работы. `fetch` пишет `fetched` после скачивания, `parse` пишет `parsed` с заголовком и числом новых ссылок, `api` пишет `deliver` и `ack`, `indexer` пишет `indexed` либо `no pages, retry in ...`, `searchapi` пишет каждый запрос с числом хитов. Пустые опросы выдачи в лог не попадают.
 
 Индекс появляется не сразу: страница должна скачаться, разбраться и уйти в Elasticsearch. Пока документов меньше двух, поиск по сиду уже может отвечать, но ссылка со страницы ещё не проиндексирована.
 

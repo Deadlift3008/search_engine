@@ -135,6 +135,9 @@ func (s *Service) loop(ctx context.Context) error {
 		}
 		if len(pages) == 0 {
 			delay = nextDelay(s.BackoffBase, s.BackoffMax, delay, s.rand)
+			if delay >= time.Second {
+				log.Printf("no pages, retry in %s", delay.Truncate(time.Millisecond))
+			}
 			if err := s.sleep(ctx, delay); err != nil {
 				return nil
 			}
@@ -176,13 +179,18 @@ func (s *Service) indexBatch(ctx context.Context, pages []Page) error {
 				failed = append(failed, Ack{ID: doc.ID, Attempt: attempts[doc.ID]})
 			}
 		} else {
+			byID := make(map[int64]string, len(docs))
+			for _, doc := range docs {
+				byID[doc.ID] = doc.URL
+			}
 			for _, result := range results {
 				ack := Ack{ID: result.ID, Attempt: attempts[result.ID]}
 				if result.OK {
 					acked = append(acked, ack)
+					log.Printf("indexed %s", byID[result.ID])
 					continue
 				}
-				log.Printf("index %d: %s", result.ID, result.Reason)
+				log.Printf("index %s: %s", byID[result.ID], result.Reason)
 				failed = append(failed, ack)
 			}
 		}
