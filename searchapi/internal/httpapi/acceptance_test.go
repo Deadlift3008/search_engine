@@ -3,7 +3,6 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -12,6 +11,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/labstack/echo/v4"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"search_engine/searchapi/internal/elastic"
 )
@@ -23,17 +26,11 @@ func TestSearchAcceptance(t *testing.T) {
 	}
 	indexName := "wiki_pages_searchapi_it_" + strconv.FormatInt(time.Now().UnixNano(), 10)
 	client, err := elastic.New(esURL, indexName)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	ctx := context.Background()
-	if err := client.EnsureIndex(ctx); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, client.EnsureIndex(ctx))
 	t.Cleanup(func() {
-		if err := client.DeleteIndex(context.Background()); err != nil {
-			t.Error(err)
-		}
+		assert.NoError(t, client.DeleteIndex(context.Background()))
 	})
 
 	const (
@@ -54,54 +51,38 @@ func TestSearchAcceptance(t *testing.T) {
 			Body:  strings.Repeat("ranktoken ", 15-i),
 		})
 	}
-	if err := client.Index(ctx, docs); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, client.Index(ctx, docs))
 
-	server := httptest.NewServer(NewHandler(esSearch{client: client}))
-	t.Cleanup(server.Close)
+	e := New(esSearch{client: client})
 
-	found := searchHits(t, server.URL, "elasticsearch", 0, 10)
+	found := searchHits(t, e, "elasticsearch", 0, 10)
 	titleHit, titleOK := hitByURL(found, titleURL)
 	bodyHit, bodyOK := hitByURL(found, bodyURL)
-	if !titleOK || !bodyOK {
-		t.Fatalf("title or body hit missing: %+v", found)
-	}
-	if titleHit.Score <= bodyHit.Score {
-		t.Fatalf("title score %v, body score %v", titleHit.Score, bodyHit.Score)
-	}
+	require.True(t, titleOK, "title hit missing: %+v", found)
+	require.True(t, bodyOK, "body hit missing: %+v", found)
+	assert.Greater(t, titleHit.Score, bodyHit.Score)
 	assertScoreOrder(t, found)
-	assertHitFields(t, server.URL, "elasticsearch", 0, 10)
+	assertHitFields(t, e, "elasticsearch", 0, 10)
 
-	full := searchHits(t, server.URL, "ranktoken", 0, 20)
-	if len(full) != 15 {
-		t.Fatalf("rank hits = %d", len(full))
-	}
+	full := searchHits(t, e, "ranktoken", 0, 20)
+	require.Len(t, full, 15)
 	assertScoreOrder(t, full)
-	if _, ok := hitByURL(full, decoyURL); ok {
-		t.Fatal("unrelated document was returned")
-	}
-	page1 := searchHits(t, server.URL, "ranktoken", 0, 10)
-	page2 := searchHits(t, server.URL, "ranktoken", 10, 10)
-	if len(page1) != 10 || len(page2) != 5 {
-		t.Fatalf("pages = %d and %d", len(page1), len(page2))
-	}
-	if len(page2) >= len(page1) {
-		t.Fatal("second page is not shorter")
-	}
+	_, decoyOK := hitByURL(full, decoyURL)
+	assert.False(t, decoyOK, "unrelated document was returned")
+
+	page1 := searchHits(t, e, "ranktoken", 0, 10)
+	page2 := searchHits(t, e, "ranktoken", 10, 10)
+	require.Len(t, page1, 10)
+	require.Len(t, page2, 5)
+	assert.Less(t, len(page2), len(page1))
+
 	seen := map[string]bool{}
 	joined := append(append([]result(nil), page1...), page2...)
-	if len(joined) != len(full) {
-		t.Fatalf("joined %d, full %d", len(joined), len(full))
-	}
+	require.Len(t, joined, len(full))
 	for i, hit := range joined {
-		if seen[hit.URL] {
-			t.Fatalf("duplicate url %s", hit.URL)
-		}
+		assert.False(t, seen[hit.URL], "duplicate url %s", hit.URL)
 		seen[hit.URL] = true
-		if hit.URL != full[i].URL || hit.Score != full[i].Score {
-			t.Fatalf("page hit %d = %+v, full = %+v", i, hit, full[i])
-		}
+		assert.Equal(t, full[i], hit)
 	}
 }
 
@@ -111,9 +92,9 @@ type result struct {
 	Score float64
 }
 
-func searchHits(t *testing.T, base, query string, from, size int) []result {
+func searchHits(t *testing.T, e *echo.Echo, query string, from, size int) []result {
 	t.Helper()
-	payload := getJSON(t, base, query, from, size)
+	payload := getJSON(t, e, query, from, size)
 	hits := make([]result, len(payload))
 	for i, hit := range payload {
 		title, _ := hit["title"].(string)
@@ -124,52 +105,28 @@ func searchHits(t *testing.T, base, query string, from, size int) []result {
 	return hits
 }
 
-func assertHitFields(t *testing.T, base, query string, from, size int) {
+func assertHitFields(t *testing.T, e *echo.Echo, query string, from, size int) {
 	t.Helper()
-	for _, hit := range getJSON(t, base, query, from, size) {
-		if len(hit) != 3 {
-			t.Fatalf("hit fields = %#v", hit)
-		}
-		if _, ok := hit["title"].(string); !ok {
-			t.Fatalf("title = %#v", hit["title"])
-		}
-		if _, ok := hit["url"].(string); !ok {
-			t.Fatalf("url = %#v", hit["url"])
-		}
-		if _, ok := hit["score"].(float64); !ok {
-			t.Fatalf("score = %#v", hit["score"])
-		}
+	for _, hit := range getJSON(t, e, query, from, size) {
+		assert.Len(t, hit, 3)
+		assert.IsType(t, "", hit["title"])
+		assert.IsType(t, "", hit["url"])
+		assert.IsType(t, float64(0), hit["score"])
 	}
 }
 
-func getJSON(t *testing.T, base, query string, from, size int) []map[string]any {
+func getJSON(t *testing.T, e *echo.Echo, query string, from, size int) []map[string]any {
 	t.Helper()
-	rawURL := base + "/search?q=" + url.QueryEscape(query) +
+	path := "/search?q=" + url.QueryEscape(query) +
 		"&from=" + strconv.Itoa(from) + "&size=" + strconv.Itoa(size)
-	req, err := http.NewRequest(http.MethodGet, rawURL, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		_, _ = io.Copy(io.Discard, resp.Body)
-		if err := resp.Body.Close(); err != nil {
-			t.Error(err)
-		}
-	}()
-	if resp.StatusCode != http.StatusOK {
-		raw, _ := io.ReadAll(resp.Body)
-		t.Fatalf("status %d: %s", resp.StatusCode, raw)
-	}
+	req := httptest.NewRequest(http.MethodGet, path, nil)
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	var payload struct {
 		Hits []map[string]any `json:"hits"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &payload))
 	return payload.Hits
 }
 
@@ -185,9 +142,7 @@ func hitByURL(hits []result, rawURL string) (result, bool) {
 func assertScoreOrder(t *testing.T, hits []result) {
 	t.Helper()
 	for i := 1; i < len(hits); i++ {
-		if hits[i].Score > hits[i-1].Score {
-			t.Fatalf("score increased at %d: %v then %v", i, hits[i-1].Score, hits[i].Score)
-		}
+		assert.GreaterOrEqual(t, hits[i-1].Score, hits[i].Score)
 	}
 }
 

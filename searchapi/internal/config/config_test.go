@@ -5,6 +5,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestParse(t *testing.T) {
@@ -14,32 +17,19 @@ INDEX_NAME=wiki_pages
 export SEARCH_HTTP_ADDR = ":8082"
 `
 	got, err := Parse(strings.NewReader(input))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got["INDEX_NAME"] != "wiki_pages" || got["SEARCH_HTTP_ADDR"] != ":8082" {
-		t.Fatalf("got %#v", got)
-	}
+	require.NoError(t, err)
+	assert.Equal(t, "wiki_pages", got["INDEX_NAME"])
+	assert.Equal(t, ":8082", got["SEARCH_HTTP_ADDR"])
 }
 
 func TestLoadEnvDoesNotOverrideProcess(t *testing.T) {
 	t.Setenv("INDEX_NAME", "from-process")
 	path := filepath.Join(t.TempDir(), ".env")
-	if err := os.WriteFile(path, []byte("INDEX_NAME=from-file\nSEARCH_HTTP_ADDR=:8082\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(path, []byte("INDEX_NAME=from-file\nSEARCH_HTTP_ADDR=:8082\n"), 0o600))
 	t.Cleanup(func() {
-		if err := os.Unsetenv("SEARCH_HTTP_ADDR"); err != nil {
-			t.Error(err)
-		}
+		assert.NoError(t, os.Unsetenv("SEARCH_HTTP_ADDR"))
 	})
-	if err := LoadEnv(path); err != nil {
-		t.Fatal(err)
-	}
-	if got := os.Getenv("INDEX_NAME"); got != "from-process" {
-		t.Fatalf("INDEX_NAME = %q", got)
-	}
-	if got := os.Getenv("SEARCH_HTTP_ADDR"); got != ":8082" {
-		t.Fatalf("SEARCH_HTTP_ADDR = %q", got)
-	}
+	require.NoError(t, LoadEnv(path))
+	assert.Equal(t, "from-process", os.Getenv("INDEX_NAME"))
+	assert.Equal(t, ":8082", os.Getenv("SEARCH_HTTP_ADDR"))
 }
