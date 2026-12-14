@@ -42,6 +42,9 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	log.SetPrefix("indexer: ")
+	log.Printf("crawler=%s elasticsearch=%s index=%s workers=%d batch=%d",
+		settings.crawlerAPI, settings.elasticsearchURL, settings.indexName, settings.workers, settings.batchSize)
 	svc := &indexer.Service{
 		Source:      apiSource{client: api},
 		Index:       esIndex{client: search},

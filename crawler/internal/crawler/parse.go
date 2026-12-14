@@ -27,9 +27,11 @@ func (w *ParseWorker) Handle(ctx context.Context, rawURL string) error {
 			log.Printf("parse %s: %v", rawURL, err)
 			links = nil
 		}
-		if _, err := w.State.FinishParse(ctx, rawURL, title, links); err != nil {
+		scheduled, err := w.State.FinishParse(ctx, rawURL, title, links)
+		if err != nil {
 			return err
 		}
+		log.Printf("parsed %s title=%q scheduled=%d", rawURL, title, len(scheduled))
 	}
 	return PublishUnpublished(ctx, w.State, w.Publisher, w.URLsTopic)
 }

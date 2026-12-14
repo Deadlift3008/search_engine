@@ -48,6 +48,8 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	log.SetPrefix("searchapi: ")
+	log.Printf("listening %s elasticsearch=%s index=%s", addr, esURL, indexName)
 	e := httpapi.New(engine{client: client})
 	e.Server.ReadHeaderTimeout = 5 * time.Second
 	e.Server.BaseContext = func(net.Listener) context.Context { return ctx }
