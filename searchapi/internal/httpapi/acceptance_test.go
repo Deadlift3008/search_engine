@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"os"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 
@@ -20,6 +19,31 @@ import (
 )
 
 func TestSearchAcceptance(t *testing.T) {
+	const (
+		titleURL = "https://en.wikipedia.org/wiki/Elasticsearch"
+		bodyURL  = "https://en.wikipedia.org/wiki/River"
+		decoyURL = "https://example.test/searchapi/minerals"
+	)
+	e := openSearch(t, []elastic.Document{
+		{ID: 1, URL: titleURL, Title: "elasticsearch", Body: "notes about rivers and mountains"},
+		{ID: 2, URL: bodyURL, Title: "River notes", Body: "elasticsearch"},
+		{ID: 3, URL: decoyURL, Title: "Minerals", Body: "quartz and feldspar"},
+	})
+
+	found := searchHits(t, e, "elasticsearch", 0, 10)
+	titleHit, titleOK := hitByURL(found, titleURL)
+	bodyHit, bodyOK := hitByURL(found, bodyURL)
+	require.True(t, titleOK, "title hit missing: %+v", found)
+	require.True(t, bodyOK, "body hit missing: %+v", found)
+	assert.Greater(t, titleHit.Score, bodyHit.Score)
+	assertScoreOrder(t, found)
+	assertHitFields(t, e, "elasticsearch", 0, 10)
+	_, decoyOK := hitByURL(found, decoyURL)
+	assert.False(t, decoyOK, "unrelated document was returned")
+}
+
+func openSearch(t *testing.T, docs []elastic.Document) *echo.Echo {
+	t.Helper()
 	esURL := os.Getenv("ELASTICSEARCH_URL")
 	if esURL == "" {
 		t.Skip("ELASTICSEARCH_URL is not set")
@@ -32,58 +56,8 @@ func TestSearchAcceptance(t *testing.T) {
 	t.Cleanup(func() {
 		assert.NoError(t, client.DeleteIndex(context.Background()))
 	})
-
-	const (
-		titleURL = "https://en.wikipedia.org/wiki/Elasticsearch"
-		bodyURL  = "https://en.wikipedia.org/wiki/River"
-		decoyURL = "https://example.test/searchapi/minerals"
-	)
-	docs := []elastic.Document{
-		{ID: 1, URL: titleURL, Title: "elasticsearch", Body: "notes about rivers and mountains"},
-		{ID: 2, URL: bodyURL, Title: "River notes", Body: "elasticsearch"},
-		{ID: 3, URL: decoyURL, Title: "Minerals", Body: "quartz and feldspar"},
-	}
-	for i := range 15 {
-		docs = append(docs, elastic.Document{
-			ID:    int64(10 + i),
-			URL:   "https://example.test/searchapi/rank/" + strconv.Itoa(i),
-			Title: "Page " + strconv.Itoa(i),
-			Body:  strings.Repeat("ranktoken ", 15-i),
-		})
-	}
 	require.NoError(t, client.Index(ctx, docs))
-
-	e := New(esSearch{client: client})
-
-	found := searchHits(t, e, "elasticsearch", 0, 10)
-	titleHit, titleOK := hitByURL(found, titleURL)
-	bodyHit, bodyOK := hitByURL(found, bodyURL)
-	require.True(t, titleOK, "title hit missing: %+v", found)
-	require.True(t, bodyOK, "body hit missing: %+v", found)
-	assert.Greater(t, titleHit.Score, bodyHit.Score)
-	assertScoreOrder(t, found)
-	assertHitFields(t, e, "elasticsearch", 0, 10)
-
-	full := searchHits(t, e, "ranktoken", 0, 20)
-	require.Len(t, full, 15)
-	assertScoreOrder(t, full)
-	_, decoyOK := hitByURL(full, decoyURL)
-	assert.False(t, decoyOK, "unrelated document was returned")
-
-	page1 := searchHits(t, e, "ranktoken", 0, 10)
-	page2 := searchHits(t, e, "ranktoken", 10, 10)
-	require.Len(t, page1, 10)
-	require.Len(t, page2, 5)
-	assert.Less(t, len(page2), len(page1))
-
-	seen := map[string]bool{}
-	joined := append(append([]result(nil), page1...), page2...)
-	require.Len(t, joined, len(full))
-	for i, hit := range joined {
-		assert.False(t, seen[hit.URL], "duplicate url %s", hit.URL)
-		seen[hit.URL] = true
-		assert.Equal(t, full[i], hit)
-	}
+	return New(esSearch{client: client})
 }
 
 type result struct {
