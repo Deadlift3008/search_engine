@@ -13,6 +13,7 @@ import (
 	"search_engine/indexer/internal/config"
 	"search_engine/indexer/internal/crawlerapi"
 	"search_engine/indexer/internal/elastic"
+	"search_engine/indexer/internal/embedding"
 	"search_engine/indexer/internal/indexer"
 )
 
@@ -42,12 +43,22 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	embedder, err := embedding.New(settings.embeddingAddr)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if cerr := embedder.Close(); cerr != nil {
+			log.Printf("embedding close: %v", cerr)
+		}
+	}()
 	log.SetPrefix("indexer: ")
-	log.Printf("crawler=%s elasticsearch=%s index=%s workers=%d batch=%d",
-		settings.crawlerAPI, settings.elasticsearchURL, settings.indexName, settings.workers, settings.batchSize)
+	log.Printf("crawler=%s elasticsearch=%s embedding=%s index=%s workers=%d batch=%d",
+		settings.crawlerAPI, settings.elasticsearchURL, settings.embeddingAddr, settings.indexName, settings.workers, settings.batchSize)
 	svc := &indexer.Service{
 		Source:      apiSource{client: api},
 		Index:       esIndex{client: search},
+		Embedder:    embedder,
 		Workers:     settings.workers,
 		BatchSize:   settings.batchSize,
 		BackoffBase: settings.backoffBase,
@@ -59,6 +70,7 @@ func run() error {
 type settings struct {
 	crawlerAPI       string
 	elasticsearchURL string
+	embeddingAddr    string
 	indexName        string
 	batchSize        int
 	workers          int
@@ -74,6 +86,10 @@ func loadSettings() (settings, error) {
 	esURL, ok := config.LookupString("ELASTICSEARCH_URL")
 	if !ok {
 		return settings{}, errors.New("ELASTICSEARCH_URL is required")
+	}
+	embedAddr, ok := config.LookupString("EMBEDDING_ADDR")
+	if !ok {
+		return settings{}, errors.New("EMBEDDING_ADDR is required")
 	}
 	indexName := "wiki_pages"
 	if value, found := config.LookupString("INDEX_NAME"); found {
@@ -101,6 +117,7 @@ func loadSettings() (settings, error) {
 	return settings{
 		crawlerAPI:       apiURL,
 		elasticsearchURL: esURL,
+		embeddingAddr:    embedAddr,
 		indexName:        indexName,
 		batchSize:        batchSize,
 		workers:          workers,
@@ -180,7 +197,9 @@ func (e esIndex) EnsureIndex(ctx context.Context) error {
 func (e esIndex) Bulk(ctx context.Context, docs []indexer.Document) ([]indexer.BulkResult, error) {
 	payload := make([]elastic.Document, len(docs))
 	for i, doc := range docs {
-		payload[i] = elastic.Document{ID: doc.ID, URL: doc.URL, Title: doc.Title, Body: doc.Body}
+		payload[i] = elastic.Document{
+			ID: doc.ID, URL: doc.URL, Title: doc.Title, Body: doc.Body, Embedding: doc.Embedding,
+		}
 	}
 	items, err := e.client.Bulk(ctx, payload)
 	if err != nil {

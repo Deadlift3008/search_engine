@@ -1,0 +1,5 @@
+grpcio==1.68.1
+grpcio-tools==1.68.1
+torch==2.4.1
+transformers==4.46.3
+sentence-transformers==3.3.1

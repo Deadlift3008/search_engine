@@ -49,17 +49,28 @@ func TestBulkBodyAndPartialResponse(t *testing.T) {
 }
 
 func TestEnsureIndexTwice(t *testing.T) {
-	var puts int
+	var creates, mappings int
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.Method {
-		case http.MethodHead:
-			if puts == 0 {
+		switch {
+		case r.Method == http.MethodHead:
+			if creates == 0 {
 				http.NotFound(w, r)
 				return
 			}
 			w.WriteHeader(http.StatusOK)
-		case http.MethodPut:
-			puts++
+		case r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, "/_mapping"):
+			mappings++
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, `{"acknowledged":true}`)
+		case r.Method == http.MethodPut:
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				t.Error(err)
+			}
+			if !strings.Contains(string(body), `"dense_vector"`) || !strings.Contains(string(body), `"cosine"`) {
+				t.Errorf("create body = %s", body)
+			}
+			creates++
 			w.WriteHeader(http.StatusOK)
 			_, _ = io.WriteString(w, `{"acknowledged":true}`)
 		default:
@@ -79,8 +90,8 @@ func TestEnsureIndexTwice(t *testing.T) {
 	if err := client.EnsureIndex(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if puts != 1 {
-		t.Fatalf("puts = %d", puts)
+	if creates != 1 || mappings != 1 {
+		t.Fatalf("creates = %d mappings = %d", creates, mappings)
 	}
 }
 
@@ -88,6 +99,11 @@ func TestEnsureIndexAlreadyExists(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodHead {
 			http.NotFound(w, r)
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/_mapping") {
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, `{"acknowledged":true}`)
 			return
 		}
 		w.WriteHeader(http.StatusBadRequest)
