@@ -6,20 +6,24 @@ import "strconv"
 // Version is the schema written into a new physical index.
 const Version = 1
 
+// EmbeddingDims is the width of an all-MiniLM-L6-v2 vector.
+const EmbeddingDims = 384
+
 // Document is one page stored in the index.
 type Document struct {
-	ID      int64    `json:"id"`
-	URL     string   `json:"url"`
-	Title   string   `json:"title"`
-	H1      []string `json:"h1"`
-	H2      []string `json:"h2"`
-	H3      []string `json:"h3"`
-	Body    string   `json:"body"`
-	Nav     string   `json:"nav"`
-	Footer  string   `json:"footer"`
-	Infobox string   `json:"infobox"`
-	Navbox  string   `json:"navbox"`
-	Service string   `json:"service"`
+	ID        int64     `json:"id"`
+	URL       string    `json:"url"`
+	Title     string    `json:"title"`
+	H1        []string  `json:"h1"`
+	H2        []string  `json:"h2"`
+	H3        []string  `json:"h3"`
+	Body      string    `json:"body"`
+	Nav       string    `json:"nav"`
+	Footer    string    `json:"footer"`
+	Infobox   string    `json:"infobox"`
+	Navbox    string    `json:"navbox"`
+	Service   string    `json:"service"`
+	Embedding []float32 `json:"embedding,omitempty"`
 }
 
 // PhysicalIndex returns the versioned index name for alias.
@@ -34,9 +38,15 @@ func PhysicalIndexVersion(alias string, version int) string {
 
 // Mapping returns the index properties for the current schema.
 func Mapping() map[string]any {
-	properties := make(map[string]any, len(fields))
+	properties := make(map[string]any, len(fields)+1)
 	for _, field := range fields {
 		properties[field.name] = map[string]string{"type": field.kind}
+	}
+	properties["embedding"] = map[string]any{
+		"type":       "dense_vector",
+		"dims":       EmbeddingDims,
+		"index":      true,
+		"similarity": "cosine",
 	}
 	return map[string]any{"properties": properties}
 }

@@ -21,6 +21,9 @@ const (
 	readyTimeout   = 10 * time.Second
 )
 
+// EmbeddingDims is the width of the dense_vector field.
+const EmbeddingDims = schema.EmbeddingDims
+
 // Document is one page stored in the index.
 type Document = schema.Document
 

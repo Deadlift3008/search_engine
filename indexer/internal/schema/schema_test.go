@@ -28,18 +28,19 @@ func TestMappingFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]string{
-		"id":      "long",
-		"url":     "keyword",
-		"title":   "text",
-		"h1":      "text",
-		"h2":      "text",
-		"h3":      "text",
-		"body":    "text",
-		"nav":     "text",
-		"footer":  "text",
-		"infobox": "text",
-		"navbox":  "text",
-		"service": "text",
+		"id":        "long",
+		"url":       "keyword",
+		"title":     "text",
+		"h1":        "text",
+		"h2":        "text",
+		"h3":        "text",
+		"body":      "text",
+		"nav":       "text",
+		"footer":    "text",
+		"infobox":   "text",
+		"navbox":    "text",
+		"service":   "text",
+		"embedding": "dense_vector",
 	}
 	if len(mapping.Properties) != len(want) {
 		t.Fatalf("properties = %d, want %d", len(mapping.Properties), len(want))
@@ -74,7 +75,7 @@ func TestCreateIndexBody(t *testing.T) {
 	if body.Mappings.Meta.SchemaVersion != 1 {
 		t.Fatalf("schema_version = %d", body.Mappings.Meta.SchemaVersion)
 	}
-	if len(body.Mappings.Properties) != 12 {
+	if len(body.Mappings.Properties) != 13 {
 		t.Fatalf("properties = %d", len(body.Mappings.Properties))
 	}
 }

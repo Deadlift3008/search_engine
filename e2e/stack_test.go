@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -31,6 +32,7 @@ func TestStack(t *testing.T) {
 		"ELASTICSEARCH_PUBLISH=19200",
 		"CRAWLER_PUBLISH=18081",
 		"SEARCH_PUBLISH=18082",
+		"EMBEDDING_PUBLISH=15051",
 		"CRAWL_DEPTH=1",
 		"CRAWL_MAX_PAGES=5",
 	}
@@ -88,6 +90,36 @@ func checkStack() error {
 	}
 	if first[0].URL == "" || second[0].URL == "" || first[0].URL == second[0].URL {
 		return fmt.Errorf("pagination urls = %q and %q", first[0].URL, second[0].URL)
+	}
+	return seedEmbedding()
+}
+
+func seedEmbedding() error {
+	payload := []byte(`{"size":1,"_source":["embedding"],"query":{"term":{"url":"` + seedURL + `"}}}`)
+	body, status, err := post(esURL+"/wiki_pages/_search", payload)
+	if err != nil {
+		return err
+	}
+	if status != http.StatusOK {
+		return fmt.Errorf("embedding search status %d: %s", status, body)
+	}
+	var parsed struct {
+		Hits struct {
+			Hits []struct {
+				Source struct {
+					Embedding []float64 `json:"embedding"`
+				} `json:"_source"`
+			} `json:"hits"`
+		} `json:"hits"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return err
+	}
+	if len(parsed.Hits.Hits) != 1 {
+		return fmt.Errorf("seed documents = %d", len(parsed.Hits.Hits))
+	}
+	if got := len(parsed.Hits.Hits[0].Source.Embedding); got != 384 {
+		return fmt.Errorf("seed embedding dims = %d", got)
 	}
 	return nil
 }
@@ -148,6 +180,25 @@ func hasSeed(hits []hit) bool {
 		}
 	}
 	return false
+}
+
+func post(rawURL string, payload []byte) ([]byte, int, error) {
+	req, err := http.NewRequest(http.MethodPost, rawURL, bytes.NewReader(payload))
+	if err != nil {
+		return nil, 0, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	client := &http.Client{Timeout: 5 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return nil, resp.StatusCode, err
+	}
+	return body, resp.StatusCode, nil
 }
 
 func get(rawURL string) ([]byte, int, error) {

@@ -31,7 +31,7 @@ sleep = min(INDEX_BACKOFF_MAX, random(INDEX_BACKOFF_BASE, previous * 3))
 
 `title` — текст первого `<title>`. `h1`, `h2` и `h3` — массивы заголовков. `body` — основной текст статьи. Если на странице есть `#mw-content-text`, берётся этот блок. Иначе `body` собирается из текста страницы. Меню `#mw-navigation` и `#mw-panel` пишутся в `nav`, `#footer` — в `footer`, `.infobox` — в `infobox`, `.navbox` — в `navbox`. Hatnote, ambox, metadata, оглавление, `.mw-editsection` и список литературы пишутся в `service`. Эти блоки в `body` не входят. Заголовки остаются и в `body`, и в своих массивах. `script` и `style` отбрасываются. Пустой title допустим.
 
-Поля индекса: `id` long, `url` keyword, остальные поля схемы — `text`.
+Поля индекса: `id` long, `url` keyword, текстовые поля схемы — `text`, `embedding` — `dense_vector` длины 384 с cosine. Вектор считает сервис `all-MiniLM-L6-v2` по `title` и `body`.
 
 ## Alias и версии индекса
 
@@ -47,7 +47,7 @@ sleep = min(INDEX_BACKOFF_MAX, random(INDEX_BACKOFF_BASE, previous * 3))
 
 Индекс готов, если выполнен `POST {index}/_refresh`, а `GET /_cluster/health/{index}?wait_for_status=yellow` вернул `yellow` или `green` без timeout. На одном узле обычный статус готового индекса — `yellow`. Красный статус, timeout, отсутствие alias или индекса означают, что индекс ещё не готов. Число документов в эту проверку не входит.
 
-`reindex` создаёт физический индекс текущей версии схемы, читает `POST /v1/pages/export` и пишет документы прямо в этот индекс. После последней пачки команда делает refresh этого индекса. Alias команда не трогает. Export отдаёт сохранённый HTML без аренды, поэтому подтверждённые страницы можно прочитать снова без повторного скачивания.
+`reindex` создаёт физический индекс текущей версии схемы, читает `POST /v1/pages/export`, считает вектор для каждой страницы и пишет документы прямо в этот индекс. После последней пачки команда делает refresh этого индекса. Alias команда не трогает. Export отдаёт сохранённый HTML без аренды, поэтому подтверждённые страницы можно прочитать снова без повторного скачивания.
 
 ```bash
 go run ./cmd/indexer reindex
@@ -58,7 +58,7 @@ go run ./cmd/indexer switch 1
 
 ## Запуск
 
-Нужны Go 1.23+, Docker, уже запущенный API краулера и Elasticsearch.
+Нужны Go 1.23+, Docker, уже запущенный API краулера, Elasticsearch и сервис эмбеддингов.
 
 ```bash
 cp .env.example .env
@@ -66,7 +66,7 @@ make es
 make run
 ```
 
-`make es` поднимает один узел Elasticsearch без безопасности на порту `9200`. Без `CRAWLER_API_URL` и `ELASTICSEARCH_URL` сервис не стартует. Остальные параметры можно не задавать: alias `wiki_pages`, пачка 100, 4 воркера, backoff от 200ms до 30s. Переменная окружения процесса перекрывает `.env`.
+`make es` поднимает один узел Elasticsearch без безопасности на порту `9200`. Без `CRAWLER_API_URL`, `ELASTICSEARCH_URL` и `EMBEDDING_ADDR` сервис не стартует. `EMBEDDING_ADDR` — адрес gRPC-сервиса, который считает вектор `all-MiniLM-L6-v2`. Остальные параметры можно не задавать: alias `wiki_pages`, пачка 100, 4 воркера, backoff от 200ms до 30s. Переменная окружения процесса перекрывает `.env`.
 
 Полезные команды:
 
@@ -77,4 +77,4 @@ make reindex
 make switch VERSION=1
 ```
 
-`make test` запускает `go test -race ./...`. Юнит-тесты схемы, extract, bulk, reindex и готовности индекса внешних сервисов не требуют. Интеграционные тесты alias, `EnsureIndex`, `reindex` и `switch` выполняются при `ELASTICSEARCH_URL`. Имена индексов в них уникальные, живой `wiki_pages` они не трогают. Сквозной тест `TestIndexPipeline` поднимает локальный HTTP с тем же JSON, что и API краулера, создаёт alias и читает новые поля документа.
+`make test` запускает `go test -race ./...`. Юнит-тесты схемы, extract, bulk, reindex и готовности индекса внешних сервисов не требуют. Интеграционные тесты alias, `EnsureIndex`, `reindex` и `switch` выполняются при `ELASTICSEARCH_URL`. Имена индексов в них уникальные, живой `wiki_pages` они не трогают. Сквозной тест `TestIndexPipeline` выполняется, если заданы `ELASTICSEARCH_URL` и `EMBEDDING_ADDR`: он создаёт alias, индексирует две страницы и проверяет поля документа и вектор длины 384.
