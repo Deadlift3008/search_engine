@@ -10,7 +10,7 @@ flowchart LR
   indexer -->|bulk| es[Elasticsearch]
 ```
 
-Поиск по вектору живёт отдельно: `searchapi` по-прежнему отвечает BM25 по `title` и `body`.
+`searchapi` вызывает тот же `Embed` для текста запроса и ищет ближайшие документы запросом kNN по полю `embedding`. `GET /search` по-прежнему отвечает BM25 по `title` и `body`.
 
 ## Контракт
 

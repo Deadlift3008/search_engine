@@ -1,12 +1,16 @@
 # searchapi
 
-searchapi ищет по уже проиндексированным страницам. `GET /search` переводится в запрос BM25 к Elasticsearch. Своей базы у сервиса нет: индекс `wiki_pages` создаёт и наполняет indexer.
+searchapi ищет по уже проиндексированным страницам. `GET /search` переводится в запрос BM25 к Elasticsearch. `GET /semantic` считает вектор запроса через embedding-service и ищет ближайшие документы по полю `embedding`. Своей базы у сервиса нет: индекс `wiki_pages` создаёт и наполняет indexer.
 
 ```mermaid
 flowchart LR
   client[GET_search] --> api[SearchAPI]
   api -->|"POST wiki_pages/_search"| es[Elasticsearch]
   es -->|hits| api
+  semantic[GET_semantic] --> api
+  api -->|"Embed q"| embed[embedding_service]
+  embed -->|vector_384| api
+  api -->|"knn embedding"| es
 ```
 
 ## Запрос
@@ -40,16 +44,45 @@ flowchart LR
 
 Число `score` приходит из `_score` как есть и зависит от всего индекса. Пустая выдача — `{"hits":[]}`.
 
+## Семантический поиск
+
+`GET /semantic?q=how+search+engines+work&k=10` сначала вызывает gRPC `Embed` с текстом `q` и получает 384 числа. Затем уходит `POST wiki_pages/_search`:
+
+```json
+{
+  "size": 10,
+  "knn": {
+    "field": "embedding",
+    "query_vector": [0.1, 0.2],
+    "k": 10,
+    "num_candidates": 100
+  },
+  "_source": ["title", "url"]
+}
+```
+
+`k` — сколько ближайших документов вернуть. По умолчанию 10, допустимо от 1 до 100. `num_candidates` снаружи не задаётся: Elasticsearch смотрит 100 кандидатов и из них выбирает лучшие `k`. `size` равен `k`, чтобы выдача не обрезалась значением по умолчанию.
+
+Поле `embedding` — `dense_vector`, 384, сходство `cosine`. Elasticsearch 8.15 отдаёт `_score` как `(1 + cosine) / 2`, поэтому оценка около 0.93 означает близкий вектор. Score отдаётся как есть. Оценка BM25 у `/search` и оценка kNN живут на разных шкалах.
+
+Пустой `q` и `k` вне диапазона от 1 до 100 отвечают `400`. Ошибка `Embed` или Elasticsearch даёт `502`. В kNN попадают документы с полем `embedding`. Страница, проиндексированная до появления вектора, становится видна семантическому поиску после повторной индексации.
+
+```bash
+curl -s 'localhost:8082/semantic?q=how+search+engines+work&k=10'
+```
+
+Ответ той же формы, что у `/search`: хиты с `title`, `url` и `score`, по убыванию score.
+
 ## Запуск
 
-Нужны Go 1.23+ и Elasticsearch, который поднимает indexer.
+Нужны Go 1.23+, Elasticsearch и embedding-service.
 
 ```bash
 cp .env.example .env
 make run
 ```
 
-Сервис слушает `:8082`. Без `ELASTICSEARCH_URL` он не стартует. Индекс по умолчанию — alias `wiki_pages`. При старте searchapi сам индекс не создаёт: он ждёт, пока alias указывает на один физический индекс, refresh проходит успешно, а health этого индекса `yellow` или `green`. Пока alias нет или индекс красный, процесс не начинает слушать порт. Каждый `GET /search` идёт в alias, поэтому после ручного `switch` следующий запрос уже читает новый физический индекс.
+Сервис слушает `:8082`. Без `ELASTICSEARCH_URL` и без `EMBEDDING_ADDR` он не стартует. `EMBEDDING_DIMS` по умолчанию 384 и должен совпадать с embedding-service. Индекс по умолчанию — alias `wiki_pages`. При старте searchapi сам индекс не создаёт: он ждёт, пока alias указывает на один физический индекс, refresh проходит успешно, а health этого индекса `yellow` или `green`. Пока alias нет или индекс красный, процесс не начинает слушать порт. Каждый `GET /search` и `GET /semantic` идёт в alias, поэтому после ручного `switch` следующий запрос уже читает новый физический индекс.
 
 ```bash
 make test

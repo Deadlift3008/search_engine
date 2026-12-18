@@ -1,4 +1,4 @@
-// Package elastic searches an Elasticsearch index with BM25.
+// Package elastic searches an Elasticsearch index with BM25 and kNN.
 package elastic
 
 import (
@@ -18,6 +18,11 @@ const (
 	readyTimeout   = 10 * time.Second
 )
 
+// EmbeddingDims is the width of the dense_vector field.
+const EmbeddingDims = 384
+
+const numCandidates = 100
+
 // Document is one page stored in the index.
 type Document struct {
 	ID    int64  `json:"id"`
@@ -26,7 +31,7 @@ type Document struct {
 	Body  string `json:"body"`
 }
 
-// Hit is one search result. Score is the BM25 value Elasticsearch returned.
+// Hit is one search result. Score is the value Elasticsearch returned.
 type Hit struct {
 	Title string
 	URL   string
@@ -38,6 +43,7 @@ type Client struct {
 	base  *url.URL
 	index string
 	http  *http.Client
+	dims  int
 }
 
 // New returns a client for rawURL and index.
@@ -60,7 +66,17 @@ func NewWithHTTPClient(rawURL, index string, httpClient *http.Client) (*Client, 
 	if (base.Scheme != "http" && base.Scheme != "https") || base.Host == "" {
 		return nil, fmt.Errorf("elasticsearch url %q is not absolute", rawURL)
 	}
-	return &Client{base: base, index: index, http: httpClient}, nil
+	return &Client{base: base, index: index, http: httpClient, dims: EmbeddingDims}, nil
+}
+
+// WithDims returns a client that expects vectors of dims.
+func (c *Client) WithDims(dims int) (*Client, error) {
+	if dims < 1 {
+		return nil, fmt.Errorf("embedding dims must be positive")
+	}
+	clone := *c
+	clone.dims = dims
+	return &clone, nil
 }
 
 // ReadyAlias checks that the alias points at one searchable index.
@@ -156,7 +172,7 @@ func (c *Client) waitReady(ctx context.Context, index string) error {
 	return nil
 }
 
-// EnsureIndex creates the index with the same text mapping the indexer uses.
+// EnsureIndex creates the index with the same mapping the indexer uses.
 // Creating it again is not an error. Text fields use the default BM25 similarity.
 func (c *Client) EnsureIndex(ctx context.Context) error {
 	status, raw, err := c.do(ctx, http.MethodHead, c.endpoint("/"+url.PathEscape(c.index), ""), nil)
@@ -176,6 +192,12 @@ func (c *Client) EnsureIndex(ctx context.Context) error {
 				"url":   map[string]string{"type": "keyword"},
 				"title": map[string]string{"type": "text"},
 				"body":  map[string]string{"type": "text"},
+				"embedding": map[string]any{
+					"type":       "dense_vector",
+					"dims":       c.dims,
+					"index":      true,
+					"similarity": "cosine",
+				},
 			},
 		},
 	})
@@ -269,6 +291,34 @@ func (c *Client) Search(ctx context.Context, query string, from, size int) ([]Hi
 	if status != http.StatusOK {
 		return nil, fmt.Errorf("search %s: status %d: %s", c.index, status, raw)
 	}
+	return decodeHits(raw)
+}
+
+// KNN returns the k nearest documents to vector, ordered by score.
+func (c *Client) KNN(ctx context.Context, vector []float32, k int) ([]Hit, error) {
+	if len(vector) != c.dims {
+		return nil, fmt.Errorf("embedding has %d dimensions, want %d", len(vector), c.dims)
+	}
+	payload, err := knnBody(vector, k)
+	if err != nil {
+		return nil, err
+	}
+	status, raw, err := c.do(
+		ctx,
+		http.MethodPost,
+		c.endpoint("/"+url.PathEscape(c.index)+"/_search", ""),
+		payload,
+	)
+	if err != nil {
+		return nil, err
+	}
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("knn %s: status %d: %s", c.index, status, raw)
+	}
+	return decodeHits(raw)
+}
+
+func decodeHits(raw string) ([]Hit, error) {
 	var parsed struct {
 		Hits struct {
 			Hits []struct {
@@ -292,6 +342,20 @@ func (c *Client) Search(ctx context.Context, query string, from, size int) ([]Hi
 		})
 	}
 	return hits, nil
+}
+
+func knnBody(vector []float32, k int) ([]byte, error) {
+	body := map[string]any{
+		"size":    k,
+		"_source": []string{"title", "url"},
+		"knn": map[string]any{
+			"field":          "embedding",
+			"query_vector":   vector,
+			"k":              k,
+			"num_candidates": numCandidates,
+		},
+	}
+	return json.Marshal(body)
 }
 
 func searchBody(query string, from, size int) ([]byte, error) {
