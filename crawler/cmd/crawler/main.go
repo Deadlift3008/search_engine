@@ -88,6 +88,9 @@ func run() error {
 			return err
 		}
 		defer func() { _ = topics.Close() }()
+		if err := topics.EnsureTopics(ctx, settings.urlsTopic, settings.pagesTopic); err != nil {
+			return err
+		}
 
 		state := dbState{db: store}
 		if settings.role == "fetch" || settings.role == "both" {
