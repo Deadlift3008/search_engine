@@ -66,6 +66,7 @@ func (w *FetchWorker) Handle(ctx context.Context, rawURL string) error {
 		return err
 	}
 	if inserted {
+		log.Printf("fetched %s status=%d depth=%d", canonical, status, depth)
 		if _, err := fmt.Fprintln(w.Out, canonical); err != nil {
 			return err
 		}

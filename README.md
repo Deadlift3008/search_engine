@@ -1,0 +1,125 @@
+# Поисковый движок
+
+Один `docker compose` собирает краулер, indexer и searchapi и поднимает PostgreSQL, Kafka и Elasticsearch. Краулер скачивает статьи английской Википедии, indexer кладёт их в индекс `wiki_pages`, searchapi ищет по ним через `GET /search`.
+
+```mermaid
+flowchart LR
+  fetch[crawler_fetch] --> kafka[Kafka]
+  kafka --> parse[crawler_parse]
+  parse --> kafka
+  fetch --> pg[Postgres]
+  parse --> pg
+  api[crawler_api] --> pg
+  indexer[indexer] --> api
+  indexer --> es[Elasticsearch]
+  searchapi[searchapi] --> es
+```
+
+Снаружи открыты такие порты:
+
+| Сервис | Порт |
+| --- | --- |
+| PostgreSQL | 5433 |
+| Kafka | 9092 |
+| Elasticsearch | 9200 |
+| API выдачи страниц | 8081 |
+| Поиск | 8082 |
+
+Внутри сети сервисы ходят друг к другу по именам `postgres`, `kafka`, `elasticsearch` и `crawler-api`. Kafka слушает `kafka:9094` для контейнеров и `localhost:9092` для программ на хосте.
+
+Файлы `crawler/docker-compose.yml` и `indexer/docker-compose.yml` остаются для локального запуска отдельных частей (`make db`, `make kafka`, `make es`). Их нельзя поднимать вместе с этим файлом: порты совпадут.
+
+## Что нужно
+
+Нужны Docker с Compose, свободные порты из таблицы и исходящий доступ к `en.wikipedia.org`. По умолчанию обход короткий: сид `https://en.wikipedia.org/wiki/Elasticsearch`, глубина 1 и не больше 5 страниц. Глубина 1 означает саму статью и страницы, на которые она ссылается.
+
+## Запуск
+
+Из корня репозитория:
+
+```bash
+docker compose up --build -d
+```
+
+Первая сборка скачивает образы и компилирует три сервиса. Миграции применяет одноразовый контейнер `migrate`, затем стартуют `crawler-fetch`, `crawler-parse`, `crawler-api`, `indexer` и `searchapi`.
+
+Логи всех сервисов:
+
+```bash
+docker compose logs -f crawler-fetch crawler-parse crawler-api indexer searchapi
+```
+
+По ним видно ход работы. `fetch` пишет `fetched` после скачивания, `parse` пишет `parsed` с заголовком и числом новых ссылок, `api` пишет `deliver` и `ack`, `indexer` пишет `indexed` либо `no pages, retry in ...`, `searchapi` пишет каждый запрос с числом хитов. Пустые опросы выдачи в лог не попадают.
+
+Индекс появляется не сразу: страница должна скачаться, разбраться и уйти в Elasticsearch. Пока документов меньше двух, поиск по сиду уже может отвечать, но ссылка со страницы ещё не проиндексирована.
+
+```bash
+curl -s localhost:9200/wiki_pages/_count
+```
+
+Когда `"count"` больше 1, конвейер прошёл хотя бы одну ссылку.
+
+## Запросы
+
+Найти статью про Elasticsearch:
+
+```bash
+curl -s 'localhost:8082/search?q=elasticsearch&from=0&size=10'
+```
+
+Ответ содержит хиты с `title`, `url` и `score`. Оценка — BM25, заголовок весит больше текста. Пример формы ответа:
+
+```json
+{"hits":[{"title":"Elasticsearch","url":"https://en.wikipedia.org/wiki/Elasticsearch","score":12.3}]}
+```
+
+Число `score` зависит от уже проиндексированных страниц.
+
+Две соседние страницы выдачи не пересекаются. Слово `the` есть почти в каждом английском тексте, а анализатор индекса его не выбрасывает:
+
+```bash
+curl -s 'localhost:8082/search?q=the&from=0&size=1'
+curl -s 'localhost:8082/search?q=the&from=1&size=1'
+```
+
+Пустой запрос отклоняется:
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' 'localhost:8082/search?q='
+```
+
+Код ответа — `400`. Так же отвечают отрицательный `from` и `size` вне диапазона от 1 до 100. Без `from` и `size` берутся `0` и `10`.
+
+## Больше страниц
+
+Глубина 2 и потолок 100 страниц — те же пределы, что у краулера без этого файла. Их нужно задать до запуска. Уже скачанные страницы при повторном запуске не качаются заново, поэтому для нового лимита удобнее начать с пустых данных.
+
+```bash
+docker compose down -v
+CRAWL_DEPTH=2 CRAWL_MAX_PAGES=100 docker compose up --build -d
+```
+
+## Остановка
+
+```bash
+docker compose down
+```
+
+Эта команда гасит контейнеры и оставляет данные PostgreSQL и Elasticsearch. Следующий `up` продолжает тот же обход.
+
+```bash
+docker compose down -v
+```
+
+Флаг `-v` удаляет volume. Индекс и скачанные страницы пропадают.
+
+## Сквозной тест
+
+Тест поднимает тот же `docker-compose.yml` отдельным проектом `search-engine-e2e` на портах `15433`, `19092`, `19200`, `18081` и `18082`. Он не трогает контейнеры и volume основного запуска. Нужны интернет до Википедии и свободные тестовые порты.
+
+```bash
+cd e2e
+go test -count=1 -timeout 15m
+```
+
+Тест ждёт минимум две проиндексированные страницы, находит сид запросом `elasticsearch` и проверяет, что две страницы по слову `the` не совпадают. Ровно пять документов он не требует: отдельная загрузка может не успеть.

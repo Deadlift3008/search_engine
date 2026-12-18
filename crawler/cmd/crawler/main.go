@@ -65,6 +65,11 @@ func run() error {
 	if settings.role == "api" && settings.httpAddr == "" {
 		return errors.New("CRAWLER_HTTP_ADDR is required")
 	}
+	log.SetPrefix(settings.role + ": ")
+	log.Printf("seed=%s depth=%d max_pages=%d", settings.seed, settings.depth, settings.pages)
+	if settings.role != "api" {
+		log.Printf("kafka=%s", settings.brokers)
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -113,6 +118,7 @@ func run() error {
 			ReadHeaderTimeout: 5 * time.Second,
 			BaseContext:       func(net.Listener) context.Context { return ctx },
 		}
+		log.Printf("listening %s", settings.httpAddr)
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -189,9 +195,11 @@ func startFetch(ctx context.Context, state crawler.State, topics *queue.Kafka, s
 	if err := state.EnsureState(ctx, settings.depth, settings.pages); err != nil {
 		return err
 	}
-	if _, err := state.EnqueueSeed(ctx, canonical); err != nil {
+	queued, err := state.EnqueueSeed(ctx, canonical)
+	if err != nil {
 		return err
 	}
+	log.Printf("seed %s queued=%t", canonical, queued)
 	return crawler.PublishUnpublished(ctx, state, topics, settings.urlsTopic)
 }
 
