@@ -91,7 +91,39 @@ func checkStack() error {
 	if first[0].URL == "" || second[0].URL == "" || first[0].URL == second[0].URL {
 		return fmt.Errorf("pagination urls = %q and %q", first[0].URL, second[0].URL)
 	}
-	return seedEmbedding()
+	if err := seedEmbedding(); err != nil {
+		return err
+	}
+	return semanticSearch()
+}
+
+func semanticSearch() error {
+	raw := searchURL + "/semantic?q=" + "how+search+engines+work" + "&k=10"
+	body, status, err := get(raw)
+	if err != nil {
+		return err
+	}
+	if status != http.StatusOK {
+		return fmt.Errorf("semantic status %d: %s", status, body)
+	}
+	var payload struct {
+		Hits []hit `json:"hits"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return err
+	}
+	if len(payload.Hits) == 0 {
+		return fmt.Errorf("semantic hits are empty")
+	}
+	for i, row := range payload.Hits {
+		if row.Title == "" || row.URL == "" {
+			return fmt.Errorf("incomplete semantic hit %#v", row)
+		}
+		if i > 0 && payload.Hits[i-1].Score < row.Score {
+			return fmt.Errorf("semantic scores are not descending")
+		}
+	}
+	return nil
 }
 
 func seedEmbedding() error {

@@ -12,7 +12,7 @@ import (
 )
 
 func TestSearchRejectsBadQuery(t *testing.T) {
-	e := New(rejectSearch{})
+	e := New(rejectSearch{}, rejectEmbed{}, rejectKNN{})
 	cases := []string{
 		"/search",
 		"/search?q=",
@@ -37,7 +37,7 @@ func TestSearchDefaults(t *testing.T) {
 			gotSize = size
 			return []Hit{{Title: "Elasticsearch", URL: "https://en.wikipedia.org/wiki/Elasticsearch", Score: 12.3}}, nil
 		},
-	})
+	}, rejectEmbed{}, rejectKNN{})
 
 	rec := request(e, "/search?q=elasticsearch")
 	require.Equal(t, http.StatusOK, rec.Code)
@@ -56,6 +56,56 @@ func TestSearchDefaults(t *testing.T) {
 	assert.IsType(t, float64(0), hit["score"])
 }
 
+func TestSemanticRejectsBadQuery(t *testing.T) {
+	e := New(rejectSearch{}, rejectEmbed{}, rejectKNN{})
+	cases := []string{
+		"/semantic",
+		"/semantic?q=",
+		"/semantic?q=engines&k=0",
+		"/semantic?q=engines&k=101",
+		"/semantic?q=engines&k=nope",
+	}
+	for _, path := range cases {
+		t.Run(path, func(t *testing.T) {
+			rec := request(e, path)
+			assert.Equal(t, http.StatusBadRequest, rec.Code)
+		})
+	}
+}
+
+func TestSemanticKeepsScoreOrder(t *testing.T) {
+	var gotText string
+	var gotK int
+	e := New(rejectSearch{}, fakeEmbed{
+		fn: func(_ context.Context, text string) ([]float32, error) {
+			gotText = text
+			return make([]float32, 384), nil
+		},
+	}, fakeKNN{
+		fn: func(_ context.Context, vector []float32, k int) ([]Hit, error) {
+			assert.Len(t, vector, 384)
+			gotK = k
+			return []Hit{
+				{Title: "Search Engine", URL: "https://en.wikipedia.org/wiki/Search_engine", Score: 0.93},
+				{Title: "Lucene", URL: "https://en.wikipedia.org/wiki/Lucene", Score: 0.81},
+			}, nil
+		},
+	})
+
+	rec := request(e, "/semantic?q=how+search+engines+work")
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "how search engines work", gotText)
+	assert.Equal(t, 10, gotK)
+
+	var payload struct {
+		Hits []Hit `json:"hits"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &payload))
+	require.Len(t, payload.Hits, 2)
+	assert.Equal(t, "Search Engine", payload.Hits[0].Title)
+	assert.Greater(t, payload.Hits[0].Score, payload.Hits[1].Score)
+}
+
 type rejectSearch struct{}
 
 func (rejectSearch) Search(context.Context, string, int, int) ([]Hit, error) {
@@ -68,6 +118,34 @@ type fakeSearch struct {
 
 func (f fakeSearch) Search(ctx context.Context, query string, from, size int) ([]Hit, error) {
 	return f.fn(ctx, query, from, size)
+}
+
+type rejectEmbed struct{}
+
+func (rejectEmbed) Embed(context.Context, string) ([]float32, error) {
+	return nil, nil
+}
+
+type rejectKNN struct{}
+
+func (rejectKNN) KNN(context.Context, []float32, int) ([]Hit, error) {
+	return nil, nil
+}
+
+type fakeEmbed struct {
+	fn func(ctx context.Context, text string) ([]float32, error)
+}
+
+func (f fakeEmbed) Embed(ctx context.Context, text string) ([]float32, error) {
+	return f.fn(ctx, text)
+}
+
+type fakeKNN struct {
+	fn func(ctx context.Context, vector []float32, k int) ([]Hit, error)
+}
+
+func (f fakeKNN) KNN(ctx context.Context, vector []float32, k int) ([]Hit, error) {
+	return f.fn(ctx, vector, k)
 }
 
 func request(e http.Handler, path string) *httptest.ResponseRecorder {

@@ -4,9 +4,19 @@ package queue
 import (
 	"context"
 	"fmt"
+	"net"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/segmentio/kafka-go"
+)
+
+const (
+	topicPartitions = 3
+	topicReplicas   = 1
+	ensureAttempts  = 20
+	ensurePause     = 500 * time.Millisecond
 )
 
 // Kafka is a URL queue. Messages contain only the URL.
@@ -37,6 +47,63 @@ func (k *Kafka) Close() error {
 	return k.writer.Close()
 }
 
+// EnsureTopics creates topics when they are missing. An existing topic is left unchanged.
+func (k *Kafka) EnsureTopics(ctx context.Context, topics ...string) error {
+	var last error
+	for attempt := 0; attempt < ensureAttempts; attempt++ {
+		last = k.createTopics(ctx, topics)
+		if last == nil {
+			return nil
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		timer := time.NewTimer(ensurePause)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
+	return last
+}
+
+func (k *Kafka) createTopics(ctx context.Context, topics []string) (err error) {
+	conn, err := kafka.DialContext(ctx, "tcp", k.brokers[0])
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if cerr := conn.Close(); cerr != nil && err == nil {
+			err = cerr
+		}
+	}()
+	controller, err := conn.Controller()
+	if err != nil {
+		return err
+	}
+	addr := net.JoinHostPort(controller.Host, strconv.Itoa(controller.Port))
+	controllerConn, err := kafka.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if cerr := controllerConn.Close(); cerr != nil && err == nil {
+			err = cerr
+		}
+	}()
+	configs := make([]kafka.TopicConfig, 0, len(topics))
+	for _, topic := range topics {
+		configs = append(configs, kafka.TopicConfig{
+			Topic:             topic,
+			NumPartitions:     topicPartitions,
+			ReplicationFactor: topicReplicas,
+		})
+	}
+	return controllerConn.CreateTopics(configs...)
+}
+
 // Publish sends rawURL to topic.
 func (k *Kafka) Publish(ctx context.Context, topic, rawURL string) error {
 	return k.writer.WriteMessages(ctx, kafka.Message{
@@ -49,9 +116,10 @@ func (k *Kafka) Publish(ctx context.Context, topic, rawURL string) error {
 // A cancelled ctx stops the loop without an error.
 func (k *Kafka) Consume(ctx context.Context, topic, group string, handle func(context.Context, string) error) error {
 	reader := kafka.NewReader(kafka.ReaderConfig{
-		Brokers: k.brokers,
-		Topic:   topic,
-		GroupID: group,
+		Brokers:               k.brokers,
+		Topic:                 topic,
+		GroupID:               group,
+		WatchPartitionChanges: true,
 	})
 	defer func() { _ = reader.Close() }()
 
