@@ -16,12 +16,16 @@ import (
 
 const defaultTimeout = 30 * time.Second
 
+// EmbeddingDims is the width of the dense_vector field.
+const EmbeddingDims = 384
+
 // Document is one page stored in the index.
 type Document struct {
-	ID    int64  `json:"id"`
-	URL   string `json:"url"`
-	Title string `json:"title"`
-	Body  string `json:"body"`
+	ID        int64     `json:"id"`
+	URL       string    `json:"url"`
+	Title     string    `json:"title"`
+	Body      string    `json:"body"`
+	Embedding []float32 `json:"embedding,omitempty"`
 }
 
 // Item is the result of indexing one document in a bulk request.
@@ -62,6 +66,7 @@ func NewWithHTTPClient(rawURL, index string, httpClient *http.Client) (*Client, 
 }
 
 // EnsureIndex creates the index and its mapping when the index is missing.
+// An existing index receives the embedding field when it does not have one yet.
 // Creating it again is not an error.
 func (c *Client) EnsureIndex(ctx context.Context) error {
 	status, raw, err := c.do(ctx, http.MethodHead, c.endpoint("/"+url.PathEscape(c.index)), nil, "")
@@ -69,7 +74,7 @@ func (c *Client) EnsureIndex(ctx context.Context) error {
 		return err
 	}
 	if status == http.StatusOK {
-		return nil
+		return c.putEmbeddingMapping(ctx)
 	}
 	if status != http.StatusNotFound {
 		return fmt.Errorf("head index %s: status %d: %s", c.index, status, raw)
@@ -77,12 +82,7 @@ func (c *Client) EnsureIndex(ctx context.Context) error {
 
 	body := map[string]any{
 		"mappings": map[string]any{
-			"properties": map[string]any{
-				"id":    map[string]string{"type": "long"},
-				"url":   map[string]string{"type": "keyword"},
-				"title": map[string]string{"type": "text"},
-				"body":  map[string]string{"type": "text"},
-			},
+			"properties": indexProperties(),
 		},
 	}
 	payload, err := json.Marshal(body)
@@ -97,9 +97,48 @@ func (c *Client) EnsureIndex(ctx context.Context) error {
 		return nil
 	}
 	if status == http.StatusBadRequest && strings.Contains(raw, "resource_already_exists_exception") {
-		return nil
+		return c.putEmbeddingMapping(ctx)
 	}
 	return fmt.Errorf("create index %s: status %d: %s", c.index, status, raw)
+}
+
+func (c *Client) putEmbeddingMapping(ctx context.Context) error {
+	payload, err := json.Marshal(map[string]any{
+		"properties": map[string]any{
+			"embedding": embeddingProperty(),
+		},
+	})
+	if err != nil {
+		return err
+	}
+	path := "/" + url.PathEscape(c.index) + "/_mapping"
+	status, raw, err := c.do(ctx, http.MethodPut, c.endpoint(path), payload, "application/json")
+	if err != nil {
+		return err
+	}
+	if status == http.StatusOK {
+		return nil
+	}
+	return fmt.Errorf("map embedding on %s: status %d: %s", c.index, status, raw)
+}
+
+func indexProperties() map[string]any {
+	return map[string]any{
+		"id":        map[string]string{"type": "long"},
+		"url":       map[string]string{"type": "keyword"},
+		"title":     map[string]string{"type": "text"},
+		"body":      map[string]string{"type": "text"},
+		"embedding": embeddingProperty(),
+	}
+}
+
+func embeddingProperty() map[string]any {
+	return map[string]any{
+		"type":       "dense_vector",
+		"dims":       EmbeddingDims,
+		"index":      true,
+		"similarity": "cosine",
+	}
 }
 
 // Bulk indexes docs in one request. The Elasticsearch _id is the document id.

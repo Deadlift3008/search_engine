@@ -15,14 +15,16 @@ import (
 
 	"search_engine/indexer/internal/crawlerapi"
 	"search_engine/indexer/internal/elastic"
+	"search_engine/indexer/internal/embedding"
 	"search_engine/indexer/internal/extract"
 	"search_engine/indexer/internal/indexer"
 )
 
 func TestIndexPipeline(t *testing.T) {
 	esURL := os.Getenv("ELASTICSEARCH_URL")
-	if esURL == "" {
-		t.Skip("ELASTICSEARCH_URL is not set")
+	embedAddr := os.Getenv("EMBEDDING_ADDR")
+	if esURL == "" || embedAddr == "" {
+		t.Skip("ELASTICSEARCH_URL and EMBEDDING_ADDR are required")
 	}
 
 	const firstHTML = `<!DOCTYPE html><html><head><title> Alpha  Title </title>` +
@@ -91,9 +93,19 @@ func TestIndexPipeline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	embedder, err := embedding.New(embedAddr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := embedder.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	svc := &indexer.Service{
 		Source:      apiSource{client: api},
 		Index:       esIndex{client: search},
+		Embedder:    embedder,
 		Workers:     1,
 		BatchSize:   10,
 		BackoffBase: 20 * time.Millisecond,
@@ -106,7 +118,7 @@ func TestIndexPipeline(t *testing.T) {
 	go func() {
 		done <- svc.Run(ctx)
 	}()
-	deadline := time.Now().Add(20 * time.Second)
+	deadline := time.Now().Add(60 * time.Second)
 	for {
 		mu.Lock()
 		n := len(acks)
@@ -132,11 +144,16 @@ func TestIndexPipeline(t *testing.T) {
 		t.Fatalf("title=%q body=%q", title, body)
 	}
 	assertDoc(t, search, 1, "https://example.test/indexer/one", title, body)
+	firstVector := assertEmbedding(t, search, 1)
 	secondTitle, secondBody, err := extract.Document(strings.NewReader(secondHTML))
 	if err != nil {
 		t.Fatal(err)
 	}
 	assertDoc(t, search, 2, "https://example.test/indexer/two", secondTitle, secondBody)
+	secondVector := assertEmbedding(t, search, 2)
+	if vectorsEqual(firstVector, secondVector) {
+		t.Fatal("different pages produced the same embedding")
+	}
 
 	again, cancelAgain := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancelAgain()
@@ -163,6 +180,33 @@ func assertDoc(t *testing.T, client *elastic.Client, id int64, rawURL, title, bo
 	if doc.ID != id || doc.URL != rawURL || doc.Title != title || doc.Body != body || version != 1 {
 		t.Fatalf("doc = %+v version=%d", doc, version)
 	}
+}
+
+func assertEmbedding(t *testing.T, client *elastic.Client, id int64) []float32 {
+	t.Helper()
+	doc, _, found, err := client.Get(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !found {
+		t.Fatalf("document %d was not found", id)
+	}
+	if len(doc.Embedding) != elastic.EmbeddingDims {
+		t.Fatalf("embedding dims = %d", len(doc.Embedding))
+	}
+	return doc.Embedding
+}
+
+func vectorsEqual(left, right []float32) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for i := range left {
+		if left[i] != right[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func writeJSON(w http.ResponseWriter, body any) {
@@ -217,7 +261,9 @@ func (e esIndex) EnsureIndex(ctx context.Context) error {
 func (e esIndex) Bulk(ctx context.Context, docs []indexer.Document) ([]indexer.BulkResult, error) {
 	payload := make([]elastic.Document, len(docs))
 	for i, doc := range docs {
-		payload[i] = elastic.Document{ID: doc.ID, URL: doc.URL, Title: doc.Title, Body: doc.Body}
+		payload[i] = elastic.Document{
+			ID: doc.ID, URL: doc.URL, Title: doc.Title, Body: doc.Body, Embedding: doc.Embedding,
+		}
 	}
 	items, err := e.client.Bulk(ctx, payload)
 	if err != nil {

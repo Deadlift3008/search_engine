@@ -41,7 +41,7 @@ make es
 make run
 ```
 
-`make es` поднимает один узел Elasticsearch без безопасности на порту `9200`. Без `CRAWLER_API_URL` и `ELASTICSEARCH_URL` сервис не стартует. Остальные параметры можно не задавать: индекс `wiki_pages`, пачка 100, 4 воркера, backoff от 200ms до 30s. Переменная окружения процесса перекрывает `.env`.
+`make es` поднимает один узел Elasticsearch без безопасности на порту `9200`. Без `CRAWLER_API_URL`, `ELASTICSEARCH_URL` и `EMBEDDING_ADDR` сервис не стартует. `EMBEDDING_ADDR` — адрес gRPC-сервиса, который считает вектор `all-MiniLM-L6-v2`. Остальные параметры можно не задавать: индекс `wiki_pages`, пачка 100, 4 воркера, backoff от 200ms до 30s. Переменная окружения процесса перекрывает `.env`.
 
 Полезные команды:
 
@@ -50,4 +50,4 @@ make test
 make lint
 ```
 
-`make test` запускает `go test -race ./...`. Сквозной тест `TestIndexPipeline` выполняется, если задан `ELASTICSEARCH_URL`: он поднимает локальный HTTP с тем же JSON, что и API краулера, и проверяет документ в отдельном индексе.
+`make test` запускает `go test -race ./...`. Сквозной тест `TestIndexPipeline` выполняется, если заданы `ELASTICSEARCH_URL` и `EMBEDDING_ADDR`: он поднимает локальный HTTP с тем же JSON, что и API краулера, индексирует две страницы в отдельный индекс и проверяет, что у каждой сохранён вектор длины 384.
