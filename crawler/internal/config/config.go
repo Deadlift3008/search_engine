@@ -8,6 +8,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // LoadEnv reads path and sets variables that are not already in the environment.
@@ -93,6 +94,20 @@ func LookupInt(key string) (int, bool, error) {
 		return 0, false, fmt.Errorf("%s: %w", key, err)
 	}
 	return n, true, nil
+}
+
+// LookupDuration parses a time.Duration environment variable such as 5m or 30s.
+// A missing or empty variable returns ok=false.
+func LookupDuration(key string) (time.Duration, bool, error) {
+	raw, ok := LookupString(key)
+	if !ok {
+		return 0, false, nil
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil {
+		return 0, false, fmt.Errorf("%s: %w", key, err)
+	}
+	return d, true, nil
 }
 
 func unquote(value string) string {
