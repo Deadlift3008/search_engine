@@ -106,6 +106,41 @@ func (s *Store) finish(ctx context.Context, refs []Ref, maxAttempts int, ack boo
 	return err
 }
 
+// ExportPage is one stored page returned without a lease.
+type ExportPage struct {
+	ID   int64
+	URL  string
+	HTML string
+}
+
+// Export returns stored pages with id greater than afterID, ordered by id.
+func (s *Store) Export(ctx context.Context, afterID int64, limit int) ([]ExportPage, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, url, html
+		FROM pages
+		WHERE id > $1
+		ORDER BY id
+		LIMIT $2
+	`, afterID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var pages []ExportPage
+	for rows.Next() {
+		var page ExportPage
+		if err := rows.Scan(&page.ID, &page.URL, &page.HTML); err != nil {
+			return nil, err
+		}
+		pages = append(pages, page)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return pages, nil
+}
+
 // Reap returns expired leases to the queue, or exhausts them when no attempts remain.
 func (s *Store) Reap(ctx context.Context, lease time.Duration, maxAttempts int) (int64, error) {
 	tag, err := s.pool.Exec(ctx, `

@@ -1,12 +1,12 @@
 # Indexer
 
-Indexer забирает страницы у HTTP API краулера, достаёт из HTML заголовок и текст и пачками пишет документы в Elasticsearch. В PostgreSQL он не ходит: аренда и повторные попытки остаются у краулера.
+Indexer забирает страницы у HTTP API краулера, достаёт из HTML поля схемы и пачками пишет документы в Elasticsearch. В PostgreSQL он не ходит: аренда и повторные попытки остаются у краулера.
 
 ```mermaid
 flowchart LR
   workers[IndexerWorkers] -->|"POST deliver"| api[CrawlerAPI]
   api -->|SKIP_LOCKED| pages[pages]
-  workers --> extract[TitleAndBody]
+  workers --> extract[SchemaFields]
   extract --> bulk[ElasticsearchBulk]
   workers -->|"POST ack or fail"| api
 ```
@@ -25,11 +25,34 @@ sleep = min(INDEX_BACKOFF_MAX, random(INDEX_BACKOFF_BASE, previous * 3))
 
 Пока ответы пустые или сеть ошибается, интервал растёт и разъезжается между воркерами. Непустая пачка возвращает его к `INDEX_BACKOFF_BASE` (200ms). Потолок `INDEX_BACKOFF_MAX` (30s), чтобы простой не превращался в многоминутное молчание. Аренда, reaper и лимит попыток при этом остаются в API краулера: indexer только подтверждает или отклоняет уже выданную пачку.
 
-## Текст документа
+## Схема и поля документа
 
-`title` — текст первого `<title>`. `body` — все текстовые узлы, кроме поддеревьев `script` и `style`, схлопнутые в одну строку. Пустой title допустим.
+Пакет `internal/schema` задаёт версию схемы, список полей, mapping и документ записи. Сейчас версия равна `1`.
 
-Индекс `wiki_pages` создаётся при старте, если его ещё нет. Поля: `id` long, `url` keyword, `title` text, `body` text. Пачка уходит одним `POST wiki_pages/_bulk`.
+`title` — текст первого `<title>`. `h1`, `h2` и `h3` — массивы заголовков. `body` — основной текст статьи. Если на странице есть `#mw-content-text`, берётся этот блок. Иначе `body` собирается из текста страницы. Меню `#mw-navigation` и `#mw-panel` пишутся в `nav`, `#footer` — в `footer`, `.infobox` — в `infobox`, `.navbox` — в `navbox`. Hatnote, ambox, metadata, оглавление, `.mw-editsection` и список литературы пишутся в `service`. Эти блоки в `body` не входят. Заголовки остаются и в `body`, и в своих массивах. `script` и `style` отбрасываются. Пустой title допустим.
+
+Поля индекса: `id` long, `url` keyword, остальные поля схемы — `text`.
+
+## Alias и версии индекса
+
+`INDEX_NAME` — имя alias, по умолчанию `wiki_pages`. Физический индекс называется `wiki_pages_v{version}`. В `_meta` индекса лежит `schema_version`.
+
+При старте indexer смотрит на alias. Если alias и конкретный индекс с тем же именем отсутствуют, создаётся `wiki_pages_v1` и на него вешается alias. Если alias уже указывает на индекс текущей версии, запись продолжается в alias. Если alias указывает на другую версию, процесс останавливается. Живой индекс через `PUT _mapping` не меняется: новое поле или другой набор полей — это новая версия и новый физический индекс.
+
+Имя `wiki_pages` не может быть одновременно конкретным индексом и alias. Старый индекс `wiki_pages` удаляют после появления `wiki_pages_v1` и alias.
+
+Пачка уходит одним `POST wiki_pages/_bulk` в alias. Пока идёт переиндексация, поиск и запись обслуживает текущий физический индекс.
+
+## Переиндексация и переключение
+
+`reindex` создаёт физический индекс текущей версии схемы, читает `POST /v1/pages/export` и пишет документы прямо в этот индекс. Alias команда не трогает. Export отдаёт сохранённый HTML без аренды, поэтому подтверждённые страницы можно прочитать снова без повторного скачивания.
+
+```bash
+go run ./cmd/indexer reindex
+go run ./cmd/indexer switch 1
+```
+
+`switch` переводит alias на указанную версию одним `POST _aliases`. Пока новый индекс заполняется, alias остаётся на старой версии. После переключения запись и чтение по alias идут в новый индекс. Старый физический индекс остаётся для сравнения и обратного `switch`.
 
 ## Запуск
 
@@ -41,13 +64,15 @@ make es
 make run
 ```
 
-`make es` поднимает один узел Elasticsearch без безопасности на порту `9200`. Без `CRAWLER_API_URL` и `ELASTICSEARCH_URL` сервис не стартует. Остальные параметры можно не задавать: индекс `wiki_pages`, пачка 100, 4 воркера, backoff от 200ms до 30s. Переменная окружения процесса перекрывает `.env`.
+`make es` поднимает один узел Elasticsearch без безопасности на порту `9200`. Без `CRAWLER_API_URL` и `ELASTICSEARCH_URL` сервис не стартует. Остальные параметры можно не задавать: alias `wiki_pages`, пачка 100, 4 воркера, backoff от 200ms до 30s. Переменная окружения процесса перекрывает `.env`.
 
 Полезные команды:
 
 ```bash
 make test
 make lint
+make reindex
+make switch VERSION=1
 ```
 
-`make test` запускает `go test -race ./...`. Сквозной тест `TestIndexPipeline` выполняется, если задан `ELASTICSEARCH_URL`: он поднимает локальный HTTP с тем же JSON, что и API краулера, и проверяет документ в отдельном индексе.
+`make test` запускает `go test -race ./...`. Юнит-тесты схемы, extract, bulk и reindex внешних сервисов не требуют. Интеграционные тесты alias, `EnsureIndex`, `reindex` и `switch` выполняются при `ELASTICSEARCH_URL`. Имена индексов в них уникальные, живой `wiki_pages` они не трогают. Сквозной тест `TestIndexPipeline` поднимает локальный HTTP с тем же JSON, что и API краулера, создаёт alias и читает новые поля документа.

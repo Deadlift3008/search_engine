@@ -15,7 +15,7 @@ import (
 
 const defaultTimeout = 30 * time.Second
 
-// Page is one page from POST /v1/pages/deliver.
+// Page is one page from POST /v1/pages/deliver or POST /v1/pages/export.
 type Page struct {
 	ID      int64  `json:"id"`
 	URL     string `json:"url"`
@@ -53,6 +53,18 @@ func NewWithHTTPClient(rawURL string, httpClient *http.Client) (*Client, error) 
 		return nil, fmt.Errorf("crawler api url %q is not absolute", rawURL)
 	}
 	return &Client{base: base, http: httpClient}, nil
+}
+
+// Export asks for stored pages with id greater than afterID.
+func (c *Client) Export(ctx context.Context, afterID int64, limit int) ([]Page, error) {
+	var payload struct {
+		Pages []Page `json:"pages"`
+	}
+	body := map[string]any{"limit": limit, "after_id": afterID}
+	if err := c.post(ctx, "/v1/pages/export", body, &payload); err != nil {
+		return nil, err
+	}
+	return payload.Pages, nil
 }
 
 // Deliver asks for up to limit pages.

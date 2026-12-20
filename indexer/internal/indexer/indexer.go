@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"search_engine/indexer/internal/extract"
+	"search_engine/indexer/internal/schema"
 )
 
 // Page is one page handed out by the crawler.
@@ -29,12 +30,7 @@ type Ack struct {
 }
 
 // Document is the JSON object sent to Elasticsearch.
-type Document struct {
-	ID    int64
-	URL   string
-	Title string
-	Body  string
-}
+type Document = schema.Document
 
 // BulkResult is the outcome of one document in a bulk request.
 type BulkResult struct {
@@ -160,13 +156,15 @@ func (s *Service) indexBatch(ctx context.Context, pages []Page) error {
 	failed := make([]Ack, 0)
 	for _, page := range pages {
 		attempts[page.ID] = page.Attempt
-		title, body, err := extract.Document(strings.NewReader(page.HTML))
+		doc, err := extract.Document(strings.NewReader(page.HTML))
 		if err != nil {
 			log.Printf("extract %s: %v", page.URL, err)
 			failed = append(failed, Ack{ID: page.ID, Attempt: page.Attempt})
 			continue
 		}
-		docs = append(docs, Document{ID: page.ID, URL: page.URL, Title: title, Body: body})
+		doc.ID = page.ID
+		doc.URL = page.URL
+		docs = append(docs, doc)
 	}
 
 	acked := make([]Ack, 0, len(docs))

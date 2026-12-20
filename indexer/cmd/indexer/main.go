@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"search_engine/indexer/internal/crawlerapi"
 	"search_engine/indexer/internal/elastic"
 	"search_engine/indexer/internal/indexer"
+	"search_engine/indexer/internal/schema"
 )
 
 func main() {
@@ -42,15 +44,28 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	svc := &indexer.Service{
-		Source:      apiSource{client: api},
-		Index:       esIndex{client: search},
-		Workers:     settings.workers,
-		BatchSize:   settings.batchSize,
-		BackoffBase: settings.backoffBase,
-		BackoffMax:  settings.backoffMax,
+	switch {
+	case len(os.Args) == 1:
+		svc := &indexer.Service{
+			Source:      apiSource{client: api},
+			Index:       esIndex{client: search},
+			Workers:     settings.workers,
+			BatchSize:   settings.batchSize,
+			BackoffBase: settings.backoffBase,
+			BackoffMax:  settings.backoffMax,
+		}
+		return svc.Run(ctx)
+	case os.Args[1] == "reindex" && len(os.Args) == 2:
+		return indexer.Reindex(ctx, apiExport{client: api}, esIndex{client: search}, schema.Version, settings.batchSize)
+	case os.Args[1] == "switch" && len(os.Args) == 3:
+		version, err := positiveArg(os.Args[2])
+		if err != nil {
+			return err
+		}
+		return search.Switch(ctx, version)
+	default:
+		return errors.New("usage: indexer [reindex|switch VERSION]")
 	}
-	return svc.Run(ctx)
 }
 
 type settings struct {
@@ -104,6 +119,14 @@ func loadSettings() (settings, error) {
 		backoffBase:      base,
 		backoffMax:       maxWait,
 	}, nil
+}
+
+func positiveArg(raw string) (int, error) {
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 1 {
+		return 0, fmt.Errorf("version must be positive")
+	}
+	return n, nil
 }
 
 func positiveInt(key string, fallback int) (int, error) {
@@ -166,6 +189,22 @@ func refs(pages []indexer.Ack) []crawlerapi.Ref {
 	return out
 }
 
+type apiExport struct {
+	client *crawlerapi.Client
+}
+
+func (s apiExport) Export(ctx context.Context, afterID int64, limit int) ([]indexer.Page, error) {
+	rows, err := s.client.Export(ctx, afterID, limit)
+	if err != nil {
+		return nil, err
+	}
+	pages := make([]indexer.Page, len(rows))
+	for i, row := range rows {
+		pages[i] = indexer.Page{ID: row.ID, URL: row.URL, HTML: row.HTML}
+	}
+	return pages, nil
+}
+
 type esIndex struct {
 	client *elastic.Client
 }
@@ -174,12 +213,19 @@ func (e esIndex) EnsureIndex(ctx context.Context) error {
 	return e.client.EnsureIndex(ctx)
 }
 
+func (e esIndex) CreateVersion(ctx context.Context, version int) error {
+	return e.client.CreateVersion(ctx, version)
+}
+
 func (e esIndex) Bulk(ctx context.Context, docs []indexer.Document) ([]indexer.BulkResult, error) {
-	payload := make([]elastic.Document, len(docs))
-	for i, doc := range docs {
-		payload[i] = elastic.Document{ID: doc.ID, URL: doc.URL, Title: doc.Title, Body: doc.Body}
-	}
-	items, err := e.client.Bulk(ctx, payload)
+	return bulkResults(e.client.Bulk(ctx, docs))
+}
+
+func (e esIndex) BulkVersion(ctx context.Context, version int, docs []indexer.Document) ([]indexer.BulkResult, error) {
+	return bulkResults(e.client.BulkVersion(ctx, version, docs))
+}
+
+func bulkResults(items []elastic.Item, err error) ([]indexer.BulkResult, error) {
 	if err != nil {
 		return nil, err
 	}

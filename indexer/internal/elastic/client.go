@@ -12,17 +12,14 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"search_engine/indexer/internal/schema"
 )
 
 const defaultTimeout = 30 * time.Second
 
 // Document is one page stored in the index.
-type Document struct {
-	ID    int64  `json:"id"`
-	URL   string `json:"url"`
-	Title string `json:"title"`
-	Body  string `json:"body"`
-}
+type Document = schema.Document
 
 // Item is the result of indexing one document in a bulk request.
 type Item struct {
@@ -61,35 +58,99 @@ func NewWithHTTPClient(rawURL, index string, httpClient *http.Client) (*Client, 
 	return &Client{base: base, index: index, http: httpClient}, nil
 }
 
-// EnsureIndex creates the index and its mapping when the index is missing.
-// Creating it again is not an error.
+// EnsureIndex creates the current physical index and alias when they are missing.
+// An alias that already points at the current schema version is left unchanged.
+// An alias that points at another version is an error.
 func (c *Client) EnsureIndex(ctx context.Context) error {
+	target, found, err := c.aliasTarget(ctx)
+	if err != nil {
+		return err
+	}
+	if found {
+		return c.requireVersion(ctx, target, schema.Version)
+	}
 	status, raw, err := c.do(ctx, http.MethodHead, c.endpoint("/"+url.PathEscape(c.index)), nil, "")
 	if err != nil {
 		return err
 	}
 	if status == http.StatusOK {
-		return nil
+		return fmt.Errorf("index %s exists; delete it before creating alias %s", c.index, c.index)
 	}
 	if status != http.StatusNotFound {
 		return fmt.Errorf("head index %s: status %d: %s", c.index, status, raw)
 	}
+	return c.createPhysical(ctx, schema.Version, true)
+}
 
-	body := map[string]any{
-		"mappings": map[string]any{
-			"properties": map[string]any{
-				"id":    map[string]string{"type": "long"},
-				"url":   map[string]string{"type": "keyword"},
-				"title": map[string]string{"type": "text"},
-				"body":  map[string]string{"type": "text"},
-			},
-		},
-	}
-	payload, err := json.Marshal(body)
+// CreateVersion creates the physical index for version without changing the alias.
+func (c *Client) CreateVersion(ctx context.Context, version int) error {
+	return c.createPhysical(ctx, version, false)
+}
+
+// Switch moves the alias to the physical index of version.
+func (c *Client) Switch(ctx context.Context, version int) error {
+	physical := schema.PhysicalIndexVersion(c.index, version)
+	status, raw, err := c.do(ctx, http.MethodHead, c.endpoint("/"+url.PathEscape(physical)), nil, "")
 	if err != nil {
 		return err
 	}
-	status, raw, err = c.do(ctx, http.MethodPut, c.endpoint("/"+url.PathEscape(c.index)), payload, "application/json")
+	if status == http.StatusNotFound {
+		return fmt.Errorf("index %s is missing", physical)
+	}
+	if status != http.StatusOK {
+		return fmt.Errorf("head index %s: status %d: %s", physical, status, raw)
+	}
+	if err := c.requireVersion(ctx, physical, version); err != nil {
+		return err
+	}
+	current, found, err := c.aliasTarget(ctx)
+	if err != nil {
+		return err
+	}
+	actions := make([]map[string]any, 0, 2)
+	if found && current != physical {
+		actions = append(actions, map[string]any{
+			"remove": map[string]string{"index": current, "alias": c.index},
+		})
+	}
+	if !found || current != physical {
+		actions = append(actions, map[string]any{
+			"add": map[string]string{"index": physical, "alias": c.index},
+		})
+	}
+	if len(actions) == 0 {
+		return nil
+	}
+	payload, err := json.Marshal(map[string]any{"actions": actions})
+	if err != nil {
+		return err
+	}
+	status, raw, err = c.do(ctx, http.MethodPost, c.endpoint("/_aliases"), payload, "application/json")
+	if err != nil {
+		return err
+	}
+	if status != http.StatusOK {
+		return fmt.Errorf("switch alias %s: status %d: %s", c.index, status, raw)
+	}
+	return nil
+}
+
+// AliasTarget returns the physical index behind the alias.
+func (c *Client) AliasTarget(ctx context.Context) (string, bool, error) {
+	return c.aliasTarget(ctx)
+}
+
+func (c *Client) createPhysical(ctx context.Context, version int, withAlias bool) error {
+	physical := schema.PhysicalIndexVersion(c.index, version)
+	alias := ""
+	if withAlias {
+		alias = c.index
+	}
+	payload, err := json.Marshal(schema.CreateIndexBody(alias, version))
+	if err != nil {
+		return err
+	}
+	status, raw, err := c.do(ctx, http.MethodPut, c.endpoint("/"+url.PathEscape(physical)), payload, "application/json")
 	if err != nil {
 		return err
 	}
@@ -97,9 +158,69 @@ func (c *Client) EnsureIndex(ctx context.Context) error {
 		return nil
 	}
 	if status == http.StatusBadRequest && strings.Contains(raw, "resource_already_exists_exception") {
+		if err := c.requireVersion(ctx, physical, version); err != nil {
+			return err
+		}
+		if withAlias {
+			return c.Switch(ctx, version)
+		}
 		return nil
 	}
-	return fmt.Errorf("create index %s: status %d: %s", c.index, status, raw)
+	return fmt.Errorf("create index %s: status %d: %s", physical, status, raw)
+}
+
+func (c *Client) aliasTarget(ctx context.Context) (string, bool, error) {
+	status, raw, err := c.do(ctx, http.MethodGet, c.endpoint("/_alias/"+url.PathEscape(c.index)), nil, "")
+	if err != nil {
+		return "", false, err
+	}
+	if status == http.StatusNotFound {
+		return "", false, nil
+	}
+	if status != http.StatusOK {
+		return "", false, fmt.Errorf("alias %s: status %d: %s", c.index, status, raw)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
+		return "", false, fmt.Errorf("decode alias %s: %w", c.index, err)
+	}
+	if len(parsed) != 1 {
+		return "", false, fmt.Errorf("alias %s points at %d indexes", c.index, len(parsed))
+	}
+	for name := range parsed {
+		return name, true, nil
+	}
+	return "", false, nil
+}
+
+func (c *Client) requireVersion(ctx context.Context, physical string, version int) error {
+	status, raw, err := c.do(ctx, http.MethodGet, c.endpoint("/"+url.PathEscape(physical)), nil, "")
+	if err != nil {
+		return err
+	}
+	if status != http.StatusOK {
+		return fmt.Errorf("get index %s: status %d: %s", physical, status, raw)
+	}
+	var parsed map[string]struct {
+		Mappings struct {
+			Meta struct {
+				SchemaVersion int `json:"schema_version"`
+			} `json:"_meta"`
+		} `json:"mappings"`
+	}
+	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
+		return fmt.Errorf("decode index %s: %w", physical, err)
+	}
+	got := parsed[physical].Mappings.Meta.SchemaVersion
+	if got != version {
+		return fmt.Errorf("index %s schema version %d, want %d", physical, got, version)
+	}
+	return nil
+}
+
+// BulkVersion indexes docs into the physical index of version.
+func (c *Client) BulkVersion(ctx context.Context, version int, docs []Document) ([]Item, error) {
+	return c.WithIndex(schema.PhysicalIndexVersion(c.index, version)).Bulk(ctx, docs)
 }
 
 // Bulk indexes docs in one request. The Elasticsearch _id is the document id.
@@ -152,16 +273,45 @@ func (c *Client) Get(ctx context.Context, id int64) (doc Document, version int64
 	return hit.Source, hit.Version, hit.Found, nil
 }
 
-// DeleteIndex removes the index. A missing index is not an error.
+// DeleteIndex removes the alias target and the current physical index.
+// A missing index is not an error.
 func (c *Client) DeleteIndex(ctx context.Context) error {
-	status, raw, err := c.do(ctx, http.MethodDelete, c.endpoint("/"+url.PathEscape(c.index)), nil, "")
+	target, found, err := c.aliasTarget(ctx)
+	if err != nil {
+		return err
+	}
+	if found {
+		if err := c.deleteNamed(ctx, target); err != nil {
+			return err
+		}
+	}
+	if err := c.deleteNamed(ctx, schema.PhysicalIndex(c.index)); err != nil {
+		return err
+	}
+	return c.deleteNamed(ctx, c.index)
+}
+
+// DeleteVersion removes the physical index for version.
+func (c *Client) DeleteVersion(ctx context.Context, version int) error {
+	return c.deleteNamed(ctx, schema.PhysicalIndexVersion(c.index, version))
+}
+
+// WithIndex returns a client that talks to name.
+func (c *Client) WithIndex(name string) *Client {
+	clone := *c
+	clone.index = name
+	return &clone
+}
+
+func (c *Client) deleteNamed(ctx context.Context, name string) error {
+	status, raw, err := c.do(ctx, http.MethodDelete, c.endpoint("/"+url.PathEscape(name)), nil, "")
 	if err != nil {
 		return err
 	}
 	if status == http.StatusOK || status == http.StatusNotFound {
 		return nil
 	}
-	return fmt.Errorf("delete index %s: status %d: %s", c.index, status, raw)
+	return fmt.Errorf("delete index %s: status %d: %s", name, status, raw)
 }
 
 func (c *Client) endpoint(path string) string {

@@ -15,13 +15,14 @@ import (
 
 const maxLimit = 1000
 
-// NewHandler serves deliver, ack, and fail. maxAttempts is the last hand-out a page receives.
+// NewHandler serves deliver, ack, fail, and export. maxAttempts is the last hand-out a page receives.
 func NewHandler(store *postgres.Store, maxAttempts int) http.Handler {
 	mux := http.NewServeMux()
 	h := handler{store: store, maxAttempts: maxAttempts}
 	mux.HandleFunc("POST /v1/pages/deliver", h.deliver)
 	mux.HandleFunc("POST /v1/pages/ack", h.ack)
 	mux.HandleFunc("POST /v1/pages/fail", h.fail)
+	mux.HandleFunc("POST /v1/pages/export", h.export)
 	return mux
 }
 
@@ -57,6 +58,35 @@ func (h handler) deliver(w http.ResponseWriter, r *http.Request) {
 	out := make([]pageBody, 0, len(pages))
 	for _, page := range pages {
 		out = append(out, pageBody{ID: page.ID, URL: page.URL, HTML: page.HTML, Attempt: page.Attempt})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"pages": out})
+}
+
+func (h handler) export(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Limit   int   `json:"limit"`
+		AfterID int64 `json:"after_id"`
+	}
+	if err := readJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	if req.Limit < 1 || req.Limit > maxLimit {
+		writeError(w, http.StatusBadRequest, fmt.Errorf("limit must be from 1 to %d", maxLimit))
+		return
+	}
+	if req.AfterID < 0 {
+		writeError(w, http.StatusBadRequest, fmt.Errorf("after_id must be >= 0"))
+		return
+	}
+	pages, err := h.store.Export(r.Context(), req.AfterID, req.Limit)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	out := make([]pageBody, 0, len(pages))
+	for _, page := range pages {
+		out = append(out, pageBody{ID: page.ID, URL: page.URL, HTML: page.HTML})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"pages": out})
 }

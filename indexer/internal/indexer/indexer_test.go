@@ -28,7 +28,7 @@ func TestNextDelayCapsAndResets(t *testing.T) {
 func TestRunIndexesAndRetriesPartialFailure(t *testing.T) {
 	source := &fakeSource{
 		pages: []Page{
-			{ID: 1, URL: "https://example.test/a", HTML: "<title>Alpha</title><p>one</p>", Attempt: 1},
+			{ID: 1, URL: "https://example.test/a", HTML: "<title>Alpha</title><h1>Head</h1><p>one</p><div class=\"ambox\">Notice</div>", Attempt: 1},
 			{ID: 2, URL: "https://example.test/b", HTML: "<title>Beta</title><p>two</p>", Attempt: 1},
 		},
 		marked: make(chan struct{}),
@@ -71,8 +71,14 @@ func TestRunIndexesAndRetriesPartialFailure(t *testing.T) {
 	if len(index.docs) != 2 {
 		t.Fatalf("bulk docs = %d", len(index.docs))
 	}
-	if index.docs[0].Title != "Alpha" || index.docs[0].Body != "Alpha one" {
+	if index.docs[0].Title != "Alpha" || index.docs[0].Body != "Alpha Head one" {
 		t.Fatalf("doc = %+v", index.docs[0])
+	}
+	if len(index.docs[0].H1) != 1 || index.docs[0].H1[0] != "Head" {
+		t.Fatalf("h1 = %#v", index.docs[0].H1)
+	}
+	if index.docs[0].Service != "Notice" {
+		t.Fatalf("service = %q", index.docs[0].Service)
 	}
 	source.mu.Lock()
 	defer source.mu.Unlock()
