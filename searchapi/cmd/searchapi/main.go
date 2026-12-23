@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -19,7 +21,12 @@ import (
 	"search_engine/searchapi/internal/httpapi"
 )
 
-const defaultEmbeddingDims = 384
+const (
+	defaultEmbeddingDims = 384
+	defaultNumCandidates = 100
+	defaultTitleBoost    = 3
+	defaultBodyBoost     = 1
+)
 
 func main() {
 	if err := run(); err != nil {
@@ -56,11 +63,38 @@ func run() error {
 	if value, found := config.LookupString("SEARCH_HTTP_ADDR"); found {
 		addr = value
 	}
+	limits, err := loadLimits()
+	if err != nil {
+		return err
+	}
+	numCandidates, err := intOr("SEARCH_NUM_CANDIDATES", defaultNumCandidates)
+	if err != nil {
+		return err
+	}
+	if numCandidates < limits.MaxK {
+		return fmt.Errorf("SEARCH_NUM_CANDIDATES must be >= SEARCH_MAX_K (%d)", limits.MaxK)
+	}
+	titleBoost, err := positiveFloat("SEARCH_TITLE_BOOST", defaultTitleBoost)
+	if err != nil {
+		return err
+	}
+	bodyBoost, err := positiveFloat("SEARCH_BODY_BOOST", defaultBodyBoost)
+	if err != nil {
+		return err
+	}
 	client, err := elastic.New(esURL, indexName)
 	if err != nil {
 		return err
 	}
 	client, err = client.WithDims(embedDims)
+	if err != nil {
+		return err
+	}
+	client, err = client.WithNumCandidates(numCandidates)
+	if err != nil {
+		return err
+	}
+	client, err = client.WithBoosts(titleBoost, bodyBoost)
 	if err != nil {
 		return err
 	}
@@ -83,10 +117,71 @@ func run() error {
 		return err
 	}
 	log.Printf("listening %s elasticsearch=%s embedding=%s index=%s", addr, esURL, embedAddr, indexName)
-	e := httpapi.New(engine{client: client}, embedder, engine{client: client})
+	e := httpapi.New(engine{client: client}, embedder, engine{client: client}, limits)
 	e.Server.ReadHeaderTimeout = 5 * time.Second
 	e.Server.BaseContext = func(net.Listener) context.Context { return ctx }
 	return serve(ctx, stop, e, addr)
+}
+
+func loadLimits() (httpapi.Limits, error) {
+	limits := httpapi.DefaultLimits()
+	var err error
+	if limits.DefaultFrom, err = intOr("SEARCH_DEFAULT_FROM", limits.DefaultFrom); err != nil {
+		return httpapi.Limits{}, err
+	}
+	if limits.DefaultSize, err = intOr("SEARCH_DEFAULT_SIZE", limits.DefaultSize); err != nil {
+		return httpapi.Limits{}, err
+	}
+	if limits.MaxSize, err = intOr("SEARCH_MAX_SIZE", limits.MaxSize); err != nil {
+		return httpapi.Limits{}, err
+	}
+	if limits.DefaultK, err = intOr("SEARCH_DEFAULT_K", limits.DefaultK); err != nil {
+		return httpapi.Limits{}, err
+	}
+	if limits.MaxK, err = intOr("SEARCH_MAX_K", limits.MaxK); err != nil {
+		return httpapi.Limits{}, err
+	}
+	if limits.DefaultFrom < 0 {
+		return httpapi.Limits{}, errors.New("SEARCH_DEFAULT_FROM must be >= 0")
+	}
+	if limits.MaxSize < 1 {
+		return httpapi.Limits{}, errors.New("SEARCH_MAX_SIZE must be positive")
+	}
+	if limits.DefaultSize < 1 || limits.DefaultSize > limits.MaxSize {
+		return httpapi.Limits{}, fmt.Errorf("SEARCH_DEFAULT_SIZE must be from 1 to %d", limits.MaxSize)
+	}
+	if limits.MaxK < 1 {
+		return httpapi.Limits{}, errors.New("SEARCH_MAX_K must be positive")
+	}
+	if limits.DefaultK < 1 || limits.DefaultK > limits.MaxK {
+		return httpapi.Limits{}, fmt.Errorf("SEARCH_DEFAULT_K must be from 1 to %d", limits.MaxK)
+	}
+	return limits, nil
+}
+
+func intOr(key string, fallback int) (int, error) {
+	n, ok, err := config.LookupInt(key)
+	if err != nil {
+		return 0, err
+	}
+	if !ok {
+		return fallback, nil
+	}
+	return n, nil
+}
+
+func positiveFloat(key string, fallback float64) (float64, error) {
+	n, ok, err := config.LookupFloat(key)
+	if err != nil {
+		return 0, err
+	}
+	if !ok {
+		return fallback, nil
+	}
+	if n <= 0 || math.IsNaN(n) || math.IsInf(n, 0) {
+		return 0, fmt.Errorf("%s must be positive", key)
+	}
+	return n, nil
 }
 
 func serve(ctx context.Context, stop context.CancelFunc, e *echo.Echo, addr string) error {

@@ -17,7 +17,7 @@ import (
 )
 
 func TestSearchBody(t *testing.T) {
-	raw, err := searchBody("distributed systems", 0, 10)
+	raw, err := searchBody("distributed systems", 0, 10, defaultTitleBoost, defaultBodyBoost)
 	require.NoError(t, err)
 	var body struct {
 		From   int      `json:"from"`
@@ -38,6 +38,20 @@ func TestSearchBody(t *testing.T) {
 	assert.Equal(t, "best_fields", body.Query.MultiMatch.Type)
 	assert.ElementsMatch(t, []string{"title^3", "body^1"}, body.Query.MultiMatch.Fields)
 	assert.ElementsMatch(t, []string{"title", "url"}, body.Source)
+}
+
+func TestSearchBodyUsesConfiguredBoosts(t *testing.T) {
+	raw, err := searchBody("distributed systems", 0, 10, 2.5, 0.5)
+	require.NoError(t, err)
+	var body struct {
+		Query struct {
+			MultiMatch struct {
+				Fields []string `json:"fields"`
+			} `json:"multi_match"`
+		} `json:"query"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &body))
+	assert.ElementsMatch(t, []string{"title^2.5", "body^0.5"}, body.Query.MultiMatch.Fields)
 }
 
 func TestReadyAlias(t *testing.T) {
@@ -119,7 +133,7 @@ func TestWaitAliasReadyLive(t *testing.T) {
 func TestKNNBody(t *testing.T) {
 	vector := make([]float32, EmbeddingDims)
 	vector[0] = 0.25
-	raw, err := knnBody(vector, 10)
+	raw, err := knnBody(vector, 10, defaultNumCandidates)
 	require.NoError(t, err)
 	var body struct {
 		Size   int      `json:"size"`
@@ -139,4 +153,17 @@ func TestKNNBody(t *testing.T) {
 	assert.Equal(t, 10, body.KNN.K)
 	assert.Equal(t, 100, body.KNN.NumCandidates)
 	assert.ElementsMatch(t, []string{"title", "url"}, body.Source)
+}
+
+func TestKNNBodyUsesConfiguredCandidates(t *testing.T) {
+	vector := make([]float32, EmbeddingDims)
+	raw, err := knnBody(vector, 10, 40)
+	require.NoError(t, err)
+	var body struct {
+		KNN struct {
+			NumCandidates int `json:"num_candidates"`
+		} `json:"knn"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &body))
+	assert.Equal(t, 40, body.KNN.NumCandidates)
 }

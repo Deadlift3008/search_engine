@@ -57,7 +57,7 @@ func openSearch(t *testing.T, docs []elastic.Document) *echo.Echo {
 		assert.NoError(t, client.DeleteIndex(context.Background()))
 	})
 	require.NoError(t, client.Index(ctx, docs))
-	return New(esSearch{client: client}, unusedEmbed{}, esSearch{client: client})
+	return New(esSearch{client: client}, unusedEmbed{}, esSearch{client: client}, DefaultLimits())
 }
 
 type result struct {

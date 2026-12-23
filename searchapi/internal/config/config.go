@@ -95,6 +95,20 @@ func LookupInt(key string) (int, bool, error) {
 	return n, true, nil
 }
 
+// LookupFloat parses a floating-point environment variable.
+// A missing or empty variable returns ok=false. A non-number value is an error.
+func LookupFloat(key string) (float64, bool, error) {
+	raw, ok := LookupString(key)
+	if !ok {
+		return 0, false, nil
+	}
+	n, err := strconv.ParseFloat(raw, 64)
+	if err != nil {
+		return 0, false, fmt.Errorf("%s: %w", key, err)
+	}
+	return n, true, nil
+}
+
 func unquote(value string) string {
 	if len(value) < 2 {
 		return value

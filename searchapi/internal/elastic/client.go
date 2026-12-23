@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -21,7 +23,11 @@ const (
 // EmbeddingDims is the width of the dense_vector field.
 const EmbeddingDims = 384
 
-const numCandidates = 100
+const (
+	defaultNumCandidates = 100
+	defaultTitleBoost    = 3
+	defaultBodyBoost     = 1
+)
 
 // Document is one page stored in the index.
 type Document struct {
@@ -40,10 +46,13 @@ type Hit struct {
 
 // Client talks to the Elasticsearch HTTP API.
 type Client struct {
-	base  *url.URL
-	index string
-	http  *http.Client
-	dims  int
+	base          *url.URL
+	index         string
+	http          *http.Client
+	dims          int
+	numCandidates int
+	titleBoost    float64
+	bodyBoost     float64
 }
 
 // New returns a client for rawURL and index.
@@ -66,7 +75,15 @@ func NewWithHTTPClient(rawURL, index string, httpClient *http.Client) (*Client, 
 	if (base.Scheme != "http" && base.Scheme != "https") || base.Host == "" {
 		return nil, fmt.Errorf("elasticsearch url %q is not absolute", rawURL)
 	}
-	return &Client{base: base, index: index, http: httpClient, dims: EmbeddingDims}, nil
+	return &Client{
+		base:          base,
+		index:         index,
+		http:          httpClient,
+		dims:          EmbeddingDims,
+		numCandidates: defaultNumCandidates,
+		titleBoost:    defaultTitleBoost,
+		bodyBoost:     defaultBodyBoost,
+	}, nil
 }
 
 // WithDims returns a client that expects vectors of dims.
@@ -77,6 +94,31 @@ func (c *Client) WithDims(dims int) (*Client, error) {
 	clone := *c
 	clone.dims = dims
 	return &clone, nil
+}
+
+// WithNumCandidates returns a client that asks Elasticsearch for n kNN candidates.
+func (c *Client) WithNumCandidates(n int) (*Client, error) {
+	if n < 1 {
+		return nil, fmt.Errorf("num candidates must be positive")
+	}
+	clone := *c
+	clone.numCandidates = n
+	return &clone, nil
+}
+
+// WithBoosts returns a client that weights title and body matches.
+func (c *Client) WithBoosts(title, body float64) (*Client, error) {
+	if !positiveBoost(title) || !positiveBoost(body) {
+		return nil, fmt.Errorf("field boosts must be positive")
+	}
+	clone := *c
+	clone.titleBoost = title
+	clone.bodyBoost = body
+	return &clone, nil
+}
+
+func positiveBoost(boost float64) bool {
+	return boost > 0 && !math.IsNaN(boost) && !math.IsInf(boost, 0)
 }
 
 // ReadyAlias checks that the alias points at one searchable index.
@@ -273,9 +315,9 @@ func (c *Client) DeleteIndex(ctx context.Context) error {
 }
 
 // Search runs a BM25 multi_match over title and body.
-// A title match is weighted three times a body match. Hits are ordered by score.
+// Title and body weights come from the client boosts. Hits are ordered by score.
 func (c *Client) Search(ctx context.Context, query string, from, size int) ([]Hit, error) {
-	payload, err := searchBody(query, from, size)
+	payload, err := searchBody(query, from, size, c.titleBoost, c.bodyBoost)
 	if err != nil {
 		return nil, err
 	}
@@ -299,7 +341,7 @@ func (c *Client) KNN(ctx context.Context, vector []float32, k int) ([]Hit, error
 	if len(vector) != c.dims {
 		return nil, fmt.Errorf("embedding has %d dimensions, want %d", len(vector), c.dims)
 	}
-	payload, err := knnBody(vector, k)
+	payload, err := knnBody(vector, k, c.numCandidates)
 	if err != nil {
 		return nil, err
 	}
@@ -344,7 +386,7 @@ func decodeHits(raw string) ([]Hit, error) {
 	return hits, nil
 }
 
-func knnBody(vector []float32, k int) ([]byte, error) {
+func knnBody(vector []float32, k, numCandidates int) ([]byte, error) {
 	body := map[string]any{
 		"size":    k,
 		"_source": []string{"title", "url"},
@@ -358,20 +400,27 @@ func knnBody(vector []float32, k int) ([]byte, error) {
 	return json.Marshal(body)
 }
 
-func searchBody(query string, from, size int) ([]byte, error) {
+func searchBody(query string, from, size int, titleBoost, bodyBoost float64) ([]byte, error) {
 	body := map[string]any{
 		"from":    from,
 		"size":    size,
 		"_source": []string{"title", "url"},
 		"query": map[string]any{
 			"multi_match": map[string]any{
-				"query":  query,
-				"fields": []string{"title^3", "body^1"},
-				"type":   "best_fields",
+				"query": query,
+				"fields": []string{
+					"title^" + formatBoost(titleBoost),
+					"body^" + formatBoost(bodyBoost),
+				},
+				"type": "best_fields",
 			},
 		},
 	}
 	return json.Marshal(body)
+}
+
+func formatBoost(boost float64) string {
+	return strconv.FormatFloat(boost, 'f', -1, 64)
 }
 
 func (c *Client) endpoint(path, rawQuery string) string {

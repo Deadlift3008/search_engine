@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"strconv"
@@ -13,13 +14,25 @@ import (
 	"github.com/labstack/echo/v4"
 )
 
-const (
-	defaultFrom = 0
-	defaultSize = 10
-	maxSize     = 100
-	defaultK    = 10
-	maxK        = 100
-)
+// Limits are the defaults and caps for GET /search and GET /semantic.
+type Limits struct {
+	DefaultFrom int
+	DefaultSize int
+	MaxSize     int
+	DefaultK    int
+	MaxK        int
+}
+
+// DefaultLimits matches the historical search defaults.
+func DefaultLimits() Limits {
+	return Limits{
+		DefaultFrom: 0,
+		DefaultSize: 10,
+		MaxSize:     100,
+		DefaultK:    10,
+		MaxK:        100,
+	}
+}
 
 // Hit is one row of the search response.
 type Hit struct {
@@ -52,19 +65,19 @@ type KNN interface {
 }
 
 // New returns an Echo server that serves GET /search and GET /semantic.
-func New(search Searcher, embed Embedder, knn KNN) *echo.Echo {
+func New(search Searcher, embed Embedder, knn KNN, limits Limits) *echo.Echo {
 	e := echo.New()
 	e.HideBanner = true
 	e.HidePort = true
 	e.JSONSerializer = noEscapeJSON{}
-	e.GET("/search", handleSearch(search))
-	e.GET("/semantic", handleSemantic(embed, knn))
+	e.GET("/search", handleSearch(search, limits))
+	e.GET("/semantic", handleSemantic(embed, knn, limits))
 	return e
 }
 
-func handleSearch(search Searcher) echo.HandlerFunc {
+func handleSearch(search Searcher, limits Limits) echo.HandlerFunc {
 	return func(c echo.Context) error {
-		query, from, size, err := parseQuery(c)
+		query, from, size, err := parseQuery(c, limits)
 		if err != nil {
 			log.Printf("bad request: %v", err)
 			return c.JSON(http.StatusBadRequest, errorResponse{Error: err.Error()})
@@ -82,9 +95,9 @@ func handleSearch(search Searcher) echo.HandlerFunc {
 	}
 }
 
-func handleSemantic(embed Embedder, knn KNN) echo.HandlerFunc {
+func handleSemantic(embed Embedder, knn KNN, limits Limits) echo.HandlerFunc {
 	return func(c echo.Context) error {
-		query, k, err := parseSemantic(c)
+		query, k, err := parseSemantic(c, limits)
 		if err != nil {
 			log.Printf("bad request: %v", err)
 			return c.JSON(http.StatusBadRequest, errorResponse{Error: err.Error()})
@@ -107,28 +120,28 @@ func handleSemantic(embed Embedder, knn KNN) echo.HandlerFunc {
 	}
 }
 
-func parseSemantic(c echo.Context) (string, int, error) {
+func parseSemantic(c echo.Context, limits Limits) (string, int, error) {
 	query := strings.TrimSpace(c.QueryParam("q"))
 	if query == "" {
 		return "", 0, errors.New("q is required")
 	}
-	k := defaultK
+	k := limits.DefaultK
 	if raw := c.QueryParam("k"); raw != "" {
 		n, err := strconv.Atoi(raw)
-		if err != nil || n < 1 || n > maxK {
-			return "", 0, errors.New("k must be from 1 to 100")
+		if err != nil || n < 1 || n > limits.MaxK {
+			return "", 0, fmt.Errorf("k must be from 1 to %d", limits.MaxK)
 		}
 		k = n
 	}
 	return query, k, nil
 }
 
-func parseQuery(c echo.Context) (string, int, int, error) {
+func parseQuery(c echo.Context, limits Limits) (string, int, int, error) {
 	query := strings.TrimSpace(c.QueryParam("q"))
 	if query == "" {
 		return "", 0, 0, errors.New("q is required")
 	}
-	from := defaultFrom
+	from := limits.DefaultFrom
 	if raw := c.QueryParam("from"); raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil || n < 0 {
@@ -136,11 +149,11 @@ func parseQuery(c echo.Context) (string, int, int, error) {
 		}
 		from = n
 	}
-	size := defaultSize
+	size := limits.DefaultSize
 	if raw := c.QueryParam("size"); raw != "" {
 		n, err := strconv.Atoi(raw)
-		if err != nil || n < 1 || n > maxSize {
-			return "", 0, 0, errors.New("size must be from 1 to 100")
+		if err != nil || n < 1 || n > limits.MaxSize {
+			return "", 0, 0, fmt.Errorf("size must be from 1 to %d", limits.MaxSize)
 		}
 		size = n
 	}

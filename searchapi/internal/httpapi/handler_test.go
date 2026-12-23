@@ -12,7 +12,7 @@ import (
 )
 
 func TestSearchRejectsBadQuery(t *testing.T) {
-	e := New(rejectSearch{}, rejectEmbed{}, rejectKNN{})
+	e := New(rejectSearch{}, rejectEmbed{}, rejectKNN{}, DefaultLimits())
 	cases := []string{
 		"/search",
 		"/search?q=",
@@ -37,7 +37,7 @@ func TestSearchDefaults(t *testing.T) {
 			gotSize = size
 			return []Hit{{Title: "Elasticsearch", URL: "https://en.wikipedia.org/wiki/Elasticsearch", Score: 12.3}}, nil
 		},
-	}, rejectEmbed{}, rejectKNN{})
+	}, rejectEmbed{}, rejectKNN{}, DefaultLimits())
 
 	rec := request(e, "/search?q=elasticsearch")
 	require.Equal(t, http.StatusOK, rec.Code)
@@ -57,7 +57,7 @@ func TestSearchDefaults(t *testing.T) {
 }
 
 func TestSemanticRejectsBadQuery(t *testing.T) {
-	e := New(rejectSearch{}, rejectEmbed{}, rejectKNN{})
+	e := New(rejectSearch{}, rejectEmbed{}, rejectKNN{}, DefaultLimits())
 	cases := []string{
 		"/semantic",
 		"/semantic?q=",
@@ -90,7 +90,7 @@ func TestSemanticKeepsScoreOrder(t *testing.T) {
 				{Title: "Lucene", URL: "https://en.wikipedia.org/wiki/Lucene", Score: 0.81},
 			}, nil
 		},
-	})
+	}, DefaultLimits())
 
 	rec := request(e, "/semantic?q=how+search+engines+work")
 	require.Equal(t, http.StatusOK, rec.Code)
@@ -104,6 +104,50 @@ func TestSemanticKeepsScoreOrder(t *testing.T) {
 	require.Len(t, payload.Hits, 2)
 	assert.Equal(t, "Search Engine", payload.Hits[0].Title)
 	assert.Greater(t, payload.Hits[0].Score, payload.Hits[1].Score)
+}
+
+func TestSearchUsesConfiguredLimits(t *testing.T) {
+	limits := Limits{DefaultFrom: 2, DefaultSize: 5, MaxSize: 20, DefaultK: 4, MaxK: 8}
+	var gotFrom, gotSize int
+	e := New(fakeSearch{
+		fn: func(_ context.Context, _ string, from, size int) ([]Hit, error) {
+			gotFrom = from
+			gotSize = size
+			return []Hit{}, nil
+		},
+	}, rejectEmbed{}, rejectKNN{}, limits)
+
+	rec := request(e, "/search?q=elasticsearch")
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, 2, gotFrom)
+	assert.Equal(t, 5, gotSize)
+
+	rec = request(e, "/search?q=elasticsearch&size=21")
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Contains(t, rec.Body.String(), "size must be from 1 to 20")
+}
+
+func TestSemanticUsesConfiguredLimits(t *testing.T) {
+	limits := Limits{DefaultFrom: 0, DefaultSize: 10, MaxSize: 100, DefaultK: 4, MaxK: 8}
+	var gotK int
+	e := New(rejectSearch{}, fakeEmbed{
+		fn: func(_ context.Context, _ string) ([]float32, error) {
+			return make([]float32, 384), nil
+		},
+	}, fakeKNN{
+		fn: func(_ context.Context, _ []float32, k int) ([]Hit, error) {
+			gotK = k
+			return []Hit{}, nil
+		},
+	}, limits)
+
+	rec := request(e, "/semantic?q=engines")
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, 4, gotK)
+
+	rec = request(e, "/semantic?q=engines&k=9")
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Contains(t, rec.Body.String(), "k must be from 1 to 8")
 }
 
 type rejectSearch struct{}
