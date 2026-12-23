@@ -16,7 +16,10 @@ import (
 	"search_engine/indexer/internal/schema"
 )
 
-const defaultTimeout = 30 * time.Second
+const (
+	defaultTimeout = 30 * time.Second
+	readyTimeout   = 10 * time.Second
+)
 
 // Document is one page stored in the index.
 type Document = schema.Document
@@ -67,7 +70,10 @@ func (c *Client) EnsureIndex(ctx context.Context) error {
 		return err
 	}
 	if found {
-		return c.requireVersion(ctx, target, schema.Version)
+		if err := c.requireVersion(ctx, target, schema.Version); err != nil {
+			return err
+		}
+		return c.WaitReady(ctx, target)
 	}
 	status, raw, err := c.do(ctx, http.MethodHead, c.endpoint("/"+url.PathEscape(c.index)), nil, "")
 	if err != nil {
@@ -79,7 +85,10 @@ func (c *Client) EnsureIndex(ctx context.Context) error {
 	if status != http.StatusNotFound {
 		return fmt.Errorf("head index %s: status %d: %s", c.index, status, raw)
 	}
-	return c.createPhysical(ctx, schema.Version, true)
+	if err := c.createPhysical(ctx, schema.Version, true); err != nil {
+		return err
+	}
+	return c.ReadyAlias(ctx)
 }
 
 // CreateVersion creates the physical index for version without changing the alias.
@@ -101,6 +110,9 @@ func (c *Client) Switch(ctx context.Context, version int) error {
 		return fmt.Errorf("head index %s: status %d: %s", physical, status, raw)
 	}
 	if err := c.requireVersion(ctx, physical, version); err != nil {
+		return err
+	}
+	if err := c.WaitReady(ctx, physical); err != nil {
 		return err
 	}
 	current, found, err := c.aliasTarget(ctx)
@@ -138,6 +150,64 @@ func (c *Client) Switch(ctx context.Context, version int) error {
 // AliasTarget returns the physical index behind the alias.
 func (c *Client) AliasTarget(ctx context.Context) (string, bool, error) {
 	return c.aliasTarget(ctx)
+}
+
+// Refresh makes recent writes to the named index searchable.
+func (c *Client) Refresh(ctx context.Context, index string) error {
+	status, raw, err := c.do(ctx, http.MethodPost, c.endpoint("/"+url.PathEscape(index)+"/_refresh"), nil, "")
+	if err != nil {
+		return err
+	}
+	if status != http.StatusOK {
+		return fmt.Errorf("refresh %s: status %d: %s", index, status, raw)
+	}
+	return nil
+}
+
+// RefreshVersion refreshes the physical index of version.
+func (c *Client) RefreshVersion(ctx context.Context, version int) error {
+	return c.Refresh(ctx, schema.PhysicalIndexVersion(c.index, version))
+}
+
+// WaitReady refreshes index and waits until its health is yellow or green.
+func (c *Client) WaitReady(ctx context.Context, index string) error {
+	if err := c.Refresh(ctx, index); err != nil {
+		return err
+	}
+	query := "wait_for_status=yellow&timeout=" + readyTimeout.String()
+	status, raw, err := c.do(ctx, http.MethodGet, c.endpointQuery("/_cluster/health/"+url.PathEscape(index), query), nil, "")
+	if err != nil {
+		return err
+	}
+	if status != http.StatusOK {
+		return fmt.Errorf("health %s: status %d: %s", index, status, raw)
+	}
+	var parsed struct {
+		Status   string `json:"status"`
+		TimedOut bool   `json:"timed_out"`
+	}
+	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
+		return fmt.Errorf("decode health %s: %w", index, err)
+	}
+	if parsed.TimedOut {
+		return fmt.Errorf("index %s health timed out", index)
+	}
+	if parsed.Status != "yellow" && parsed.Status != "green" {
+		return fmt.Errorf("index %s health %s", index, parsed.Status)
+	}
+	return nil
+}
+
+// ReadyAlias checks that the alias points at one ready physical index.
+func (c *Client) ReadyAlias(ctx context.Context) error {
+	target, found, err := c.aliasTarget(ctx)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return fmt.Errorf("alias %s is missing", c.index)
+	}
+	return c.WaitReady(ctx, target)
 }
 
 func (c *Client) createPhysical(ctx context.Context, version int, withAlias bool) error {
@@ -315,10 +385,14 @@ func (c *Client) deleteNamed(ctx context.Context, name string) error {
 }
 
 func (c *Client) endpoint(path string) string {
+	return c.endpointQuery(path, "")
+}
+
+func (c *Client) endpointQuery(path, rawQuery string) string {
 	u := *c.base
 	basePath := strings.TrimRight(c.base.EscapedPath(), "/")
 	u.Path = basePath + path
-	u.RawQuery = ""
+	u.RawQuery = rawQuery
 	u.Fragment = ""
 	return u.String()
 }

@@ -13,7 +13,10 @@ import (
 	"time"
 )
 
-const defaultTimeout = 30 * time.Second
+const (
+	defaultTimeout = 30 * time.Second
+	readyTimeout   = 10 * time.Second
+)
 
 // Document is one page stored in the index.
 type Document struct {
@@ -58,6 +61,99 @@ func NewWithHTTPClient(rawURL, index string, httpClient *http.Client) (*Client, 
 		return nil, fmt.Errorf("elasticsearch url %q is not absolute", rawURL)
 	}
 	return &Client{base: base, index: index, http: httpClient}, nil
+}
+
+// ReadyAlias checks that the alias points at one searchable index.
+func (c *Client) ReadyAlias(ctx context.Context) error {
+	target, err := c.aliasTarget(ctx)
+	if err != nil {
+		return err
+	}
+	return c.waitReady(ctx, target)
+}
+
+// WaitAliasReady retries ReadyAlias until the alias is ready or timeout ends.
+func (c *Client) WaitAliasReady(ctx context.Context, timeout, backoff time.Duration) error {
+	if timeout <= 0 || backoff <= 0 {
+		return fmt.Errorf("ready wait settings must be positive")
+	}
+	deadline := time.Now().Add(timeout)
+	var last error
+	for {
+		last = c.ReadyAlias(ctx)
+		if last == nil {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("alias %s is not ready: %w", c.index, last)
+		}
+		timer := time.NewTimer(backoff)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+		if backoff < 2*time.Second {
+			backoff *= 2
+		}
+	}
+}
+
+func (c *Client) aliasTarget(ctx context.Context) (string, error) {
+	status, raw, err := c.do(ctx, http.MethodGet, c.endpoint("/_alias/"+url.PathEscape(c.index), ""), nil)
+	if err != nil {
+		return "", err
+	}
+	if status == http.StatusNotFound {
+		return "", fmt.Errorf("alias %s is missing", c.index)
+	}
+	if status != http.StatusOK {
+		return "", fmt.Errorf("alias %s: status %d: %s", c.index, status, raw)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
+		return "", fmt.Errorf("decode alias %s: %w", c.index, err)
+	}
+	if len(parsed) != 1 {
+		return "", fmt.Errorf("alias %s points at %d indexes", c.index, len(parsed))
+	}
+	for name := range parsed {
+		return name, nil
+	}
+	return "", fmt.Errorf("alias %s is missing", c.index)
+}
+
+func (c *Client) waitReady(ctx context.Context, index string) error {
+	status, raw, err := c.do(ctx, http.MethodPost, c.endpoint("/"+url.PathEscape(index)+"/_refresh", ""), nil)
+	if err != nil {
+		return err
+	}
+	if status != http.StatusOK {
+		return fmt.Errorf("refresh %s: status %d: %s", index, status, raw)
+	}
+	query := "wait_for_status=yellow&timeout=" + readyTimeout.String()
+	status, raw, err = c.do(ctx, http.MethodGet, c.endpoint("/_cluster/health/"+url.PathEscape(index), query), nil)
+	if err != nil {
+		return err
+	}
+	if status != http.StatusOK {
+		return fmt.Errorf("health %s: status %d: %s", index, status, raw)
+	}
+	var parsed struct {
+		Status   string `json:"status"`
+		TimedOut bool   `json:"timed_out"`
+	}
+	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
+		return fmt.Errorf("decode health %s: %w", index, err)
+	}
+	if parsed.TimedOut {
+		return fmt.Errorf("index %s health timed out", index)
+	}
+	if parsed.Status != "yellow" && parsed.Status != "green" {
+		return fmt.Errorf("index %s health %s", index, parsed.Status)
+	}
+	return nil
 }
 
 // EnsureIndex creates the index with the same text mapping the indexer uses.

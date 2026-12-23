@@ -49,6 +49,10 @@ func run() error {
 	defer stop()
 
 	log.SetPrefix("searchapi: ")
+	log.Printf("waiting for ready alias %s elasticsearch=%s", indexName, esURL)
+	if err := client.WaitAliasReady(ctx, time.Minute, 200*time.Millisecond); err != nil {
+		return err
+	}
 	log.Printf("listening %s elasticsearch=%s index=%s", addr, esURL, indexName)
 	e := httpapi.New(engine{client: client})
 	e.Server.ReadHeaderTimeout = 5 * time.Second

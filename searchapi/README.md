@@ -49,11 +49,11 @@ cp .env.example .env
 make run
 ```
 
-Сервис слушает `:8082`. Без `ELASTICSEARCH_URL` он не стартует. Индекс по умолчанию — `wiki_pages`.
+Сервис слушает `:8082`. Без `ELASTICSEARCH_URL` он не стартует. Индекс по умолчанию — alias `wiki_pages`. При старте searchapi сам индекс не создаёт: он ждёт, пока alias указывает на один физический индекс, refresh проходит успешно, а health этого индекса `yellow` или `green`. Пока alias нет или индекс красный, процесс не начинает слушать порт. Каждый `GET /search` идёт в alias, поэтому после ручного `switch` следующий запрос уже читает новый физический индекс.
 
 ```bash
 make test
 make lint
 ```
 
-`TestSearchAcceptance` выполняется, если задан `ELASTICSEARCH_URL`. Тест создаёт свой индекс, проверяет поиск по title и body, больший вес заголовка, убывание score и пагинацию, затем индекс удаляет.
+`TestSearchAcceptance` выполняется, если задан `ELASTICSEARCH_URL`. Тест создаёт свой индекс, проверяет поиск по title и body, больший вес заголовка, убывание score и пагинацию, затем индекс удаляет. `TestReadyAlias` проверяет alias и health через локальный HTTP. `TestWaitAliasReadyLive` при `ELASTICSEARCH_URL` ждёт появления alias и отказывается стартовать без него.
