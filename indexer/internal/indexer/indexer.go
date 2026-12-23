@@ -29,9 +29,6 @@ type Ack struct {
 	Attempt int
 }
 
-// EmbeddingDims is the width of an all-MiniLM-L6-v2 vector.
-const EmbeddingDims = schema.EmbeddingDims
-
 // Document is the JSON object sent to Elasticsearch.
 type Document = schema.Document
 
@@ -79,6 +76,8 @@ type Service struct {
 	Rand func(n int64) int64
 	// Embedder computes the vector stored next to the page text.
 	Embedder Embedder
+	// EmbeddingDims is the expected vector width.
+	EmbeddingDims int
 }
 
 var _ Indexer = (*Service)(nil)
@@ -90,7 +89,7 @@ func (s *Service) Run(ctx context.Context) error {
 	if s.Source == nil || s.Index == nil || s.Embedder == nil {
 		return errors.New("indexer source, index, and embedder are required")
 	}
-	if s.Workers < 1 || s.BatchSize < 1 || s.BackoffBase <= 0 || s.BackoffMax < s.BackoffBase {
+	if s.Workers < 1 || s.BatchSize < 1 || s.EmbeddingDims < 1 || s.BackoffBase <= 0 || s.BackoffMax < s.BackoffBase {
 		return errors.New("indexer settings must be positive")
 	}
 	if err := s.Index.EnsureIndex(ctx); err != nil {
@@ -183,7 +182,7 @@ func (s *Service) indexBatch(ctx context.Context, pages []Page) error {
 			failed = append(failed, Ack{ID: page.ID, Attempt: page.Attempt})
 			continue
 		}
-		if len(vector) != EmbeddingDims {
+		if len(vector) != s.EmbeddingDims {
 			log.Printf("embed %s: got %d dimensions", page.URL, len(vector))
 			failed = append(failed, Ack{ID: page.ID, Attempt: page.Attempt})
 			continue

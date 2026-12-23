@@ -5,6 +5,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"search_engine/indexer/internal/schema"
 )
 
 func TestNextDelayCapsAndResets(t *testing.T) {
@@ -49,8 +51,9 @@ func TestRunIndexesAndRetriesPartialFailure(t *testing.T) {
 				return nil
 			}
 		},
-		Rand:     func(int64) int64 { return 0 },
-		Embedder: fakeEmbedder{},
+		Rand:          func(int64) int64 { return 0 },
+		Embedder:      fakeEmbedder{},
+		EmbeddingDims: schema.DefaultEmbeddingDims,
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -103,7 +106,8 @@ func TestRunStopsOnCancelWhileIdle(t *testing.T) {
 			<-ctx.Done()
 			return ctx.Err()
 		},
-		Embedder: fakeEmbedder{},
+		Embedder:      fakeEmbedder{},
+		EmbeddingDims: schema.DefaultEmbeddingDims,
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -141,8 +145,9 @@ func TestRunRetriesDeliverError(t *testing.T) {
 				return nil
 			}
 		},
-		Rand:     func(int64) int64 { return 0 },
-		Embedder: fakeEmbedder{},
+		Rand:          func(int64) int64 { return 0 },
+		Embedder:      fakeEmbedder{},
+		EmbeddingDims: schema.DefaultEmbeddingDims,
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -225,7 +230,7 @@ func (f *fakeSource) signal() {
 type fakeEmbedder struct{}
 
 func (fakeEmbedder) Embed(context.Context, string) ([]float32, error) {
-	vector := make([]float32, EmbeddingDims)
+	vector := make([]float32, schema.DefaultEmbeddingDims)
 	vector[0] = 1
 	return vector, nil
 }

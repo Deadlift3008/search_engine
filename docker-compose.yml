@@ -63,6 +63,14 @@ services:
       retries: 30
       start_period: 20s
 
+  redis:
+    image: redis:7
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
   elasticsearch:
     image: docker.elastic.co/elasticsearch/elasticsearch:8.15.3
     hostname: elasticsearch
@@ -134,6 +142,8 @@ services:
       CRAWLER_API_URL: http://crawler-api:8081
       ELASTICSEARCH_URL: http://elasticsearch:9200
       EMBEDDING_ADDR: embedding-service:50051
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-all-MiniLM-L6-v2}
+      EMBEDDING_DIMS: ${EMBEDDING_DIMS:-384}
       INDEX_NAME: wiki_pages
     depends_on:
       crawler-api:
@@ -148,8 +158,15 @@ services:
       context: ./embeddingservice
     image: search-engine-embeddingservice
     restart: unless-stopped
+    environment:
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-all-MiniLM-L6-v2}
+      EMBEDDING_DIMS: ${EMBEDDING_DIMS:-384}
+      REDIS_URL: redis://redis:6379/0
     ports:
       - "${EMBEDDING_PUBLISH:-50051}:50051"
+    depends_on:
+      redis:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "healthcheck.py"]
       interval: 15s

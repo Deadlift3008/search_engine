@@ -31,13 +31,13 @@ sleep = min(INDEX_BACKOFF_MAX, random(INDEX_BACKOFF_BASE, previous * 3))
 
 `title` — текст первого `<title>`. `h1`, `h2` и `h3` — массивы заголовков. `body` — основной текст статьи. Если на странице есть `#mw-content-text`, берётся этот блок. Иначе `body` собирается из текста страницы. Меню `#mw-navigation` и `#mw-panel` пишутся в `nav`, `#footer` — в `footer`, `.infobox` — в `infobox`, `.navbox` — в `navbox`. Hatnote, ambox, metadata, оглавление, `.mw-editsection` и список литературы пишутся в `service`. Эти блоки в `body` не входят. Заголовки остаются и в `body`, и в своих массивах. `script` и `style` отбрасываются. Пустой title допустим.
 
-Поля индекса: `id` long, `url` keyword, текстовые поля схемы — `text`, `embedding` — `dense_vector` длины 384 с cosine. Вектор считает сервис `all-MiniLM-L6-v2` по `title` и `body`.
+Поля индекса: `id` long, `url` keyword, текстовые поля схемы — `text`, `embedding` — `dense_vector` с cosine. Длину вектора задаёт `EMBEDDING_DIMS`, по умолчанию 384. Модель задаёт `EMBEDDING_MODEL`, по умолчанию `all-MiniLM-L6-v2`. Вектор считается по `title` и `body`.
 
 ## Alias и версии индекса
 
-`INDEX_NAME` — имя alias, по умолчанию `wiki_pages`. Физический индекс называется `wiki_pages_v{version}`. В `_meta` индекса лежит `schema_version`.
+`INDEX_NAME` — имя alias, по умолчанию `wiki_pages`. Физический индекс называется `wiki_pages_v{version}`. В `_meta` индекса лежат `schema_version`, `embedding_model` и `embedding_dims`.
 
-При старте indexer смотрит на alias. Если alias и конкретный индекс с тем же именем отсутствуют, создаётся `wiki_pages_v1` и на него вешается alias. Если alias уже указывает на индекс текущей версии, запись продолжается в alias. Если alias указывает на другую версию, процесс останавливается. После создания или проверки alias indexer ждёт готовности текущего физического индекса. Живой индекс через `PUT _mapping` не меняется: новое поле или другой набор полей — это новая версия и новый физический индекс.
+При старте indexer смотрит на alias. Если alias и конкретный индекс с тем же именем отсутствуют, создаётся `wiki_pages_v1` и на него вешается alias. Если alias уже указывает на индекс текущей версии, той же модели и той же длины вектора, запись продолжается в alias. Если alias указывает на другую версию, другую модель или другую длину, процесс останавливается. После создания или проверки alias indexer ждёт готовности текущего физического индекса. Живой индекс через `PUT _mapping` не меняется: новое поле, другая модель или другая длина вектора требуют новый физический индекс.
 
 Имя `wiki_pages` не может быть одновременно конкретным индексом и alias. Старый индекс `wiki_pages` удаляют после появления `wiki_pages_v1` и alias.
 
@@ -66,7 +66,7 @@ make es
 make run
 ```
 
-`make es` поднимает один узел Elasticsearch без безопасности на порту `9200`. Без `CRAWLER_API_URL`, `ELASTICSEARCH_URL` и `EMBEDDING_ADDR` сервис не стартует. `EMBEDDING_ADDR` — адрес gRPC-сервиса, который считает вектор `all-MiniLM-L6-v2`. Остальные параметры можно не задавать: alias `wiki_pages`, пачка 100, 4 воркера, backoff от 200ms до 30s. Переменная окружения процесса перекрывает `.env`.
+`make es` поднимает один узел Elasticsearch без безопасности на порту `9200`. Без `CRAWLER_API_URL`, `ELASTICSEARCH_URL` и `EMBEDDING_ADDR` сервис не стартует. `EMBEDDING_ADDR` — адрес gRPC-сервиса эмбеддингов. `EMBEDDING_MODEL` и `EMBEDDING_DIMS` по умолчанию равны `all-MiniLM-L6-v2` и `384` и должны совпадать с сервисом и с `_meta` индекса. Остальные параметры можно не задавать: alias `wiki_pages`, пачка 100, 4 воркера, backoff от 200ms до 30s. Переменная окружения процесса перекрывает `.env`.
 
 Полезные команды:
 
@@ -77,4 +77,4 @@ make reindex
 make switch VERSION=1
 ```
 
-`make test` запускает `go test -race ./...`. Юнит-тесты схемы, extract, bulk, reindex и готовности индекса внешних сервисов не требуют. Интеграционные тесты alias, `EnsureIndex`, `reindex` и `switch` выполняются при `ELASTICSEARCH_URL`. Имена индексов в них уникальные, живой `wiki_pages` они не трогают. Сквозной тест `TestIndexPipeline` выполняется, если заданы `ELASTICSEARCH_URL` и `EMBEDDING_ADDR`: он создаёт alias, индексирует две страницы и проверяет поля документа и вектор длины 384.
+`make test` запускает `go test -race ./...`. Юнит-тесты схемы, extract, bulk, reindex и готовности индекса внешних сервисов не требуют. Интеграционные тесты alias, `EnsureIndex`, `reindex` и `switch` выполняются при `ELASTICSEARCH_URL`. Имена индексов в них уникальные, живой `wiki_pages` они не трогают. Сквозной тест `TestIndexPipeline` выполняется, если заданы `ELASTICSEARCH_URL` и `EMBEDDING_ADDR`: он создаёт alias, индексирует две страницы и проверяет поля документа и вектор длины `EMBEDDING_DIMS`, по умолчанию 384.

@@ -1,3 +1,6 @@
 __pycache__
 *.pyc
 .venv
+embedding_pb2.py
+embedding_pb2_grpc.py
+test_embed.py

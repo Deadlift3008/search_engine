@@ -45,7 +45,11 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	embedder, err := embedding.New(settings.embeddingAddr)
+	search, err = search.WithEmbedding(settings.embeddingModel, settings.embeddingDims)
+	if err != nil {
+		return err
+	}
+	embedder, err := embedding.New(settings.embeddingAddr, settings.embeddingDims)
 	if err != nil {
 		return err
 	}
@@ -55,22 +59,23 @@ func run() error {
 		}
 	}()
 	log.SetPrefix("indexer: ")
-	log.Printf("crawler=%s elasticsearch=%s embedding=%s index=%s workers=%d batch=%d",
-		settings.crawlerAPI, settings.elasticsearchURL, settings.embeddingAddr, settings.indexName, settings.workers, settings.batchSize)
+	log.Printf("crawler=%s elasticsearch=%s embedding=%s model=%s dims=%d index=%s workers=%d batch=%d",
+		settings.crawlerAPI, settings.elasticsearchURL, settings.embeddingAddr, settings.embeddingModel, settings.embeddingDims, settings.indexName, settings.workers, settings.batchSize)
 	switch {
 	case len(os.Args) == 1:
 		svc := &indexer.Service{
-			Source:      apiSource{client: api},
-			Index:       esIndex{client: search},
-			Embedder:    embedder,
-			Workers:     settings.workers,
-			BatchSize:   settings.batchSize,
-			BackoffBase: settings.backoffBase,
-			BackoffMax:  settings.backoffMax,
+			Source:        apiSource{client: api},
+			Index:         esIndex{client: search},
+			Embedder:      embedder,
+			EmbeddingDims: settings.embeddingDims,
+			Workers:       settings.workers,
+			BatchSize:     settings.batchSize,
+			BackoffBase:   settings.backoffBase,
+			BackoffMax:    settings.backoffMax,
 		}
 		return svc.Run(ctx)
 	case os.Args[1] == "reindex" && len(os.Args) == 2:
-		return indexer.Reindex(ctx, apiExport{client: api}, esIndex{client: search}, embedder, schema.Version, settings.batchSize)
+		return indexer.Reindex(ctx, apiExport{client: api}, esIndex{client: search}, embedder, settings.embeddingDims, schema.Version, settings.batchSize)
 	case os.Args[1] == "switch" && len(os.Args) == 3:
 		version, err := positiveArg(os.Args[2])
 		if err != nil {
@@ -86,6 +91,8 @@ type settings struct {
 	crawlerAPI       string
 	elasticsearchURL string
 	embeddingAddr    string
+	embeddingModel   string
+	embeddingDims    int
 	indexName        string
 	batchSize        int
 	workers          int
@@ -105,6 +112,14 @@ func loadSettings() (settings, error) {
 	embedAddr, ok := config.LookupString("EMBEDDING_ADDR")
 	if !ok {
 		return settings{}, errors.New("EMBEDDING_ADDR is required")
+	}
+	embedModel := schema.DefaultEmbeddingModel
+	if value, found := config.LookupString("EMBEDDING_MODEL"); found {
+		embedModel = value
+	}
+	embedDims, err := positiveInt("EMBEDDING_DIMS", schema.DefaultEmbeddingDims)
+	if err != nil {
+		return settings{}, err
 	}
 	indexName := "wiki_pages"
 	if value, found := config.LookupString("INDEX_NAME"); found {
@@ -133,6 +148,8 @@ func loadSettings() (settings, error) {
 		crawlerAPI:       apiURL,
 		elasticsearchURL: esURL,
 		embeddingAddr:    embedAddr,
+		embeddingModel:   embedModel,
+		embeddingDims:    embedDims,
 		indexName:        indexName,
 		batchSize:        batchSize,
 		workers:          workers,

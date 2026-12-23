@@ -96,7 +96,7 @@ func TestIndexPipeline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	embedder, err := embedding.New(embedAddr)
+	embedder, err := embedding.New(embedAddr, schema.DefaultEmbeddingDims)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,14 +106,15 @@ func TestIndexPipeline(t *testing.T) {
 		}
 	})
 	svc := &indexer.Service{
-		Source:      apiSource{client: api},
-		Index:       esIndex{client: search},
-		Embedder:    embedder,
-		Workers:     1,
-		BatchSize:   10,
-		BackoffBase: 20 * time.Millisecond,
-		BackoffMax:  50 * time.Millisecond,
-		Rand:        func(int64) int64 { return 0 },
+		Source:        apiSource{client: api},
+		Index:         esIndex{client: search},
+		Embedder:      embedder,
+		EmbeddingDims: schema.DefaultEmbeddingDims,
+		Workers:       1,
+		BatchSize:     10,
+		BackoffBase:   20 * time.Millisecond,
+		BackoffMax:    50 * time.Millisecond,
+		Rand:          func(int64) int64 { return 0 },
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -210,7 +211,7 @@ func assertEmbedding(t *testing.T, client *elastic.Client, id int64) []float32 {
 	if !found {
 		t.Fatalf("document %d was not found", id)
 	}
-	if len(doc.Embedding) != elastic.EmbeddingDims {
+	if len(doc.Embedding) != schema.DefaultEmbeddingDims {
 		t.Fatalf("embedding dims = %d", len(doc.Embedding))
 	}
 	return doc.Embedding
@@ -231,7 +232,7 @@ func vectorsEqual(left, right []float32) bool {
 type fakeEmbedder struct{}
 
 func (fakeEmbedder) Embed(context.Context, string) ([]float32, error) {
-	vector := make([]float32, indexer.EmbeddingDims)
+	vector := make([]float32, schema.DefaultEmbeddingDims)
 	vector[0] = 1
 	return vector, nil
 }

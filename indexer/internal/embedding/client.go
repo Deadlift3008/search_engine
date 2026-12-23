@@ -13,21 +13,22 @@ import (
 	"search_engine/indexer/internal/embedding/pb"
 )
 
-// Dims is the width of an all-MiniLM-L6-v2 vector.
-const Dims = 384
-
 const defaultTimeout = 30 * time.Second
 
 // Client talks to EmbeddingService.
 type Client struct {
 	conn *grpc.ClientConn
 	api  pb.EmbeddingServiceClient
+	dims int
 }
 
 // New dials addr, for example embedding-service:50051.
-func New(addr string) (*Client, error) {
+func New(addr string, dims int) (*Client, error) {
 	if addr == "" {
 		return nil, fmt.Errorf("embedding address is empty")
+	}
+	if dims < 1 {
+		return nil, fmt.Errorf("embedding dims must be positive")
 	}
 	conn, err := grpc.NewClient(
 		addr,
@@ -38,7 +39,7 @@ func New(addr string) (*Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("dial embedding service: %w", err)
 	}
-	return &Client{conn: conn, api: pb.NewEmbeddingServiceClient(conn)}, nil
+	return &Client{conn: conn, api: pb.NewEmbeddingServiceClient(conn), dims: dims}, nil
 }
 
 // dialIPv4 opens a TCP connection to an IPv4 address. Docker Desktop publishes
@@ -61,7 +62,7 @@ func (c *Client) Close() error {
 	return c.conn.Close()
 }
 
-// Embed returns the 384-dimensional vector for text.
+// Embed returns the configured vector for text.
 func (c *Client) Embed(ctx context.Context, text string) ([]float32, error) {
 	callCtx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -70,8 +71,8 @@ func (c *Client) Embed(ctx context.Context, text string) ([]float32, error) {
 		return nil, err
 	}
 	vector := resp.GetVector()
-	if len(vector) != Dims {
-		return nil, fmt.Errorf("embedding has %d dimensions, want %d", len(vector), Dims)
+	if len(vector) != c.dims {
+		return nil, fmt.Errorf("embedding has %d dimensions, want %d", len(vector), c.dims)
 	}
 	return vector, nil
 }

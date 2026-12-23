@@ -21,9 +21,6 @@ const (
 	readyTimeout   = 10 * time.Second
 )
 
-// EmbeddingDims is the width of the dense_vector field.
-const EmbeddingDims = schema.EmbeddingDims
-
 // Document is one page stored in the index.
 type Document = schema.Document
 
@@ -36,9 +33,11 @@ type Item struct {
 
 // Client talks to the Elasticsearch HTTP API.
 type Client struct {
-	base  *url.URL
-	index string
-	http  *http.Client
+	base           *url.URL
+	index          string
+	http           *http.Client
+	embeddingModel string
+	embeddingDims  int
 }
 
 // New returns a client for rawURL and index.
@@ -61,7 +60,27 @@ func NewWithHTTPClient(rawURL, index string, httpClient *http.Client) (*Client, 
 	if (base.Scheme != "http" && base.Scheme != "https") || base.Host == "" {
 		return nil, fmt.Errorf("elasticsearch url %q is not absolute", rawURL)
 	}
-	return &Client{base: base, index: index, http: httpClient}, nil
+	return &Client{
+		base:           base,
+		index:          index,
+		http:           httpClient,
+		embeddingModel: schema.DefaultEmbeddingModel,
+		embeddingDims:  schema.DefaultEmbeddingDims,
+	}, nil
+}
+
+// WithEmbedding returns a client that creates indexes for model and dims.
+func (c *Client) WithEmbedding(model string, dims int) (*Client, error) {
+	if model == "" {
+		return nil, fmt.Errorf("embedding model is empty")
+	}
+	if dims < 1 {
+		return nil, fmt.Errorf("embedding dims must be positive")
+	}
+	clone := *c
+	clone.embeddingModel = model
+	clone.embeddingDims = dims
+	return &clone, nil
 }
 
 // EnsureIndex creates the current physical index and alias when they are missing.
@@ -219,7 +238,7 @@ func (c *Client) createPhysical(ctx context.Context, version int, withAlias bool
 	if withAlias {
 		alias = c.index
 	}
-	payload, err := json.Marshal(schema.CreateIndexBody(alias, version))
+	payload, err := json.Marshal(schema.CreateIndexBody(alias, version, c.embeddingModel, c.embeddingDims))
 	if err != nil {
 		return err
 	}
@@ -277,16 +296,24 @@ func (c *Client) requireVersion(ctx context.Context, physical string, version in
 	var parsed map[string]struct {
 		Mappings struct {
 			Meta struct {
-				SchemaVersion int `json:"schema_version"`
+				SchemaVersion  int    `json:"schema_version"`
+				EmbeddingModel string `json:"embedding_model"`
+				EmbeddingDims  int    `json:"embedding_dims"`
 			} `json:"_meta"`
 		} `json:"mappings"`
 	}
 	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
 		return fmt.Errorf("decode index %s: %w", physical, err)
 	}
-	got := parsed[physical].Mappings.Meta.SchemaVersion
-	if got != version {
-		return fmt.Errorf("index %s schema version %d, want %d", physical, got, version)
+	meta := parsed[physical].Mappings.Meta
+	if meta.SchemaVersion != version {
+		return fmt.Errorf("index %s schema version %d, want %d", physical, meta.SchemaVersion, version)
+	}
+	if meta.EmbeddingDims != c.embeddingDims {
+		return fmt.Errorf("index %s embedding dims %d, want %d", physical, meta.EmbeddingDims, c.embeddingDims)
+	}
+	if meta.EmbeddingModel != c.embeddingModel {
+		return fmt.Errorf("index %s embedding model %q, want %q", physical, meta.EmbeddingModel, c.embeddingModel)
 	}
 	return nil
 }

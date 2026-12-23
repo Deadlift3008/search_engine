@@ -3,6 +3,8 @@ package indexer
 import (
 	"context"
 	"testing"
+
+	"search_engine/indexer/internal/schema"
 )
 
 func TestReindexWritesExportPages(t *testing.T) {
@@ -13,7 +15,7 @@ func TestReindexWritesExportPages(t *testing.T) {
 		},
 	}
 	index := &fakeVersionIndex{}
-	if err := Reindex(context.Background(), source, index, fakeEmbedder{}, 2, 10); err != nil {
+	if err := Reindex(context.Background(), source, index, fakeEmbedder{}, schema.DefaultEmbeddingDims, 2, 10); err != nil {
 		t.Fatal(err)
 	}
 	if index.version != 2 || len(index.docs) != 2 {
@@ -22,7 +24,7 @@ func TestReindexWritesExportPages(t *testing.T) {
 	if index.docs[0].Title != "Alpha" || len(index.docs[0].H1) != 1 || index.docs[0].H1[0] != "Head" {
 		t.Fatalf("doc = %+v", index.docs[0])
 	}
-	if len(index.docs[0].Embedding) != EmbeddingDims {
+	if len(index.docs[0].Embedding) != schema.DefaultEmbeddingDims {
 		t.Fatalf("embedding dims = %d", len(index.docs[0].Embedding))
 	}
 	if source.acks != 0 || source.fails != 0 {
@@ -38,7 +40,7 @@ func TestReindexStopsOnBulkFailure(t *testing.T) {
 		pages: []Page{{ID: 1, URL: "https://example.test/a", HTML: "<p>one</p>"}},
 	}
 	index := &fakeVersionIndex{fail: true}
-	if err := Reindex(context.Background(), source, index, fakeEmbedder{}, 2, 10); err == nil {
+	if err := Reindex(context.Background(), source, index, fakeEmbedder{}, schema.DefaultEmbeddingDims, 2, 10); err == nil {
 		t.Fatal("expected bulk error")
 	}
 	if index.refreshed != 0 {

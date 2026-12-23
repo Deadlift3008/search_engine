@@ -23,11 +23,11 @@ type VersionIndex interface {
 
 // Reindex fills the physical index of version from every exported page.
 // The alias is left unchanged.
-func Reindex(ctx context.Context, source Exporter, index VersionIndex, embedder Embedder, version, batchSize int) error {
+func Reindex(ctx context.Context, source Exporter, index VersionIndex, embedder Embedder, dims, version, batchSize int) error {
 	if source == nil || index == nil || embedder == nil {
 		return fmt.Errorf("reindex source, index, and embedder are required")
 	}
-	if version < 1 || batchSize < 1 {
+	if dims < 1 || version < 1 || batchSize < 1 {
 		return fmt.Errorf("reindex settings must be positive")
 	}
 	if err := index.CreateVersion(ctx, version); err != nil {
@@ -55,7 +55,7 @@ func Reindex(ctx context.Context, source Exporter, index VersionIndex, embedder 
 			if err != nil {
 				return fmt.Errorf("embed %s: %w", page.URL, err)
 			}
-			if len(vector) != EmbeddingDims {
+			if len(vector) != dims {
 				return fmt.Errorf("embed %s: got %d dimensions", page.URL, len(vector))
 			}
 			doc.Embedding = vector
