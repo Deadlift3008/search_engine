@@ -90,6 +90,97 @@ func TestGetRoundTrip(t *testing.T) {
 	}
 }
 
+func TestWaitReadyAcceptsYellow(t *testing.T) {
+	var sawRefresh, sawHealth bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/wiki_pages_v1/_refresh":
+			sawRefresh = true
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, `{"_shards":{"failed":0}}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/_cluster/health/wiki_pages_v1":
+			sawHealth = true
+			if r.URL.Query().Get("wait_for_status") != "yellow" {
+				t.Errorf("wait_for_status = %q", r.URL.Query().Get("wait_for_status"))
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"status":"yellow","timed_out":false}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	client, err := New(server.URL, "wiki_pages")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.WaitReady(context.Background(), "wiki_pages_v1"); err != nil {
+		t.Fatal(err)
+	}
+	if !sawRefresh || !sawHealth {
+		t.Fatalf("refresh=%v health=%v", sawRefresh, sawHealth)
+	}
+}
+
+func TestWaitReadyRejectsRed(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/wiki_pages_v1/_refresh":
+			w.WriteHeader(http.StatusOK)
+		case r.Method == http.MethodGet && r.URL.Path == "/_cluster/health/wiki_pages_v1":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"status":"red","timed_out":false}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	client, err := New(server.URL, "wiki_pages")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.WaitReady(context.Background(), "wiki_pages_v1"); err == nil {
+		t.Fatal("expected health error")
+	}
+}
+
+func TestSwitchRejectsUnreadyIndex(t *testing.T) {
+	var aliasPosted bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodHead && r.URL.Path == "/wiki_pages_v2":
+			w.WriteHeader(http.StatusOK)
+		case r.Method == http.MethodGet && r.URL.Path == "/wiki_pages_v2":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"wiki_pages_v2":{"mappings":{"_meta":{"schema_version":2}}}}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/wiki_pages_v2/_refresh":
+			w.WriteHeader(http.StatusOK)
+		case r.Method == http.MethodGet && r.URL.Path == "/_cluster/health/wiki_pages_v2":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"status":"red","timed_out":true}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/_aliases":
+			aliasPosted = true
+			w.WriteHeader(http.StatusOK)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	client, err := New(server.URL, "wiki_pages")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Switch(context.Background(), 2); err == nil {
+		t.Fatal("expected unready error")
+	}
+	if aliasPosted {
+		t.Fatal("alias moved to an unready index")
+	}
+}
+
 func TestEnsureIndexCreatesAlias(t *testing.T) {
 	client := liveClient(t)
 	ctx := context.Background()
@@ -112,6 +203,9 @@ func TestEnsureIndexCreatesAlias(t *testing.T) {
 	}
 	if status != http.StatusNotFound {
 		t.Fatalf("second physical index status = %d", status)
+	}
+	if err := client.ReadyAlias(ctx); err != nil {
+		t.Fatal(err)
 	}
 }
 

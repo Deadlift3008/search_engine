@@ -25,6 +25,9 @@ func TestReindexWritesExportPages(t *testing.T) {
 	if source.acks != 0 || source.fails != 0 {
 		t.Fatalf("export touched delivery: ack=%d fail=%d", source.acks, source.fails)
 	}
+	if index.refreshed != 2 {
+		t.Fatalf("refresh version = %d", index.refreshed)
+	}
 }
 
 func TestReindexStopsOnBulkFailure(t *testing.T) {
@@ -34,6 +37,9 @@ func TestReindexStopsOnBulkFailure(t *testing.T) {
 	index := &fakeVersionIndex{fail: true}
 	if err := Reindex(context.Background(), source, index, 2, 10); err == nil {
 		t.Fatal("expected bulk error")
+	}
+	if index.refreshed != 0 {
+		t.Fatalf("refresh after bulk failure = %d", index.refreshed)
 	}
 }
 
@@ -57,9 +63,10 @@ func (f *fakeExport) Export(_ context.Context, afterID int64, limit int) ([]Page
 }
 
 type fakeVersionIndex struct {
-	version int
-	docs    []Document
-	fail    bool
+	version   int
+	docs      []Document
+	fail      bool
+	refreshed int
 }
 
 func (f *fakeVersionIndex) CreateVersion(_ context.Context, version int) error {
@@ -75,4 +82,9 @@ func (f *fakeVersionIndex) BulkVersion(_ context.Context, version int, docs []Do
 		out[i] = BulkResult{ID: doc.ID, OK: !f.fail, Reason: "bad"}
 	}
 	return out, nil
+}
+
+func (f *fakeVersionIndex) RefreshVersion(_ context.Context, version int) error {
+	f.refreshed = version
+	return nil
 }

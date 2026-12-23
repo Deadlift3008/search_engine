@@ -18,6 +18,7 @@ type Exporter interface {
 type VersionIndex interface {
 	CreateVersion(ctx context.Context, version int) error
 	BulkVersion(ctx context.Context, version int, docs []Document) ([]BulkResult, error)
+	RefreshVersion(ctx context.Context, version int) error
 }
 
 // Reindex fills the physical index of version from every exported page.
@@ -39,7 +40,7 @@ func Reindex(ctx context.Context, source Exporter, index VersionIndex, version, 
 			return err
 		}
 		if len(pages) == 0 {
-			return nil
+			return index.RefreshVersion(ctx, version)
 		}
 		docs := make([]Document, 0, len(pages))
 		for _, page := range pages {

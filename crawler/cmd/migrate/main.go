@@ -34,6 +34,8 @@ func run() (err error) {
 		command = args[0]
 		args = args[1:]
 	}
+	log.SetPrefix("migrate: ")
+	log.Printf("command=%s", command)
 
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
@@ -48,5 +50,9 @@ func run() (err error) {
 	if err = goose.SetDialect("postgres"); err != nil {
 		return err
 	}
-	return goose.RunContext(context.Background(), command, db, "migrations", args...)
+	if err = goose.RunContext(context.Background(), command, db, "migrations", args...); err != nil {
+		return err
+	}
+	log.Printf("done")
+	return nil
 }

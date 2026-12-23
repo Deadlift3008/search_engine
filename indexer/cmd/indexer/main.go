@@ -44,6 +44,9 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	log.SetPrefix("indexer: ")
+	log.Printf("crawler=%s elasticsearch=%s index=%s workers=%d batch=%d",
+		settings.crawlerAPI, settings.elasticsearchURL, settings.indexName, settings.workers, settings.batchSize)
 	switch {
 	case len(os.Args) == 1:
 		svc := &indexer.Service{
@@ -223,6 +226,10 @@ func (e esIndex) Bulk(ctx context.Context, docs []indexer.Document) ([]indexer.B
 
 func (e esIndex) BulkVersion(ctx context.Context, version int, docs []indexer.Document) ([]indexer.BulkResult, error) {
 	return bulkResults(e.client.BulkVersion(ctx, version, docs))
+}
+
+func (e esIndex) RefreshVersion(ctx context.Context, version int) error {
+	return e.client.RefreshVersion(ctx, version)
 }
 
 func bulkResults(items []elastic.Item, err error) ([]indexer.BulkResult, error) {

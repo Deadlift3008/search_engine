@@ -245,6 +245,10 @@ func (e esIndex) BulkVersion(ctx context.Context, version int, docs []indexer.Do
 	return bulkItems(e.client.BulkVersion(ctx, version, docs))
 }
 
+func (e esIndex) RefreshVersion(ctx context.Context, version int) error {
+	return e.client.RefreshVersion(ctx, version)
+}
+
 func bulkItems(items []elastic.Item, err error) ([]indexer.BulkResult, error) {
 	if err != nil {
 		return nil, err

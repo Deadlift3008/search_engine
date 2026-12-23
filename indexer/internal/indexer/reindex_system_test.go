@@ -109,6 +109,9 @@ func TestReindexAndSwitch(t *testing.T) {
 	if err := indexer.Reindex(ctx, apiExport{client: api}, esIndex{client: search}, 2, 10); err != nil {
 		t.Fatal(err)
 	}
+	if err := search.WaitReady(ctx, schema.PhysicalIndexVersion(indexName, 2)); err != nil {
+		t.Fatal(err)
+	}
 	mu.Lock()
 	if acks != 0 || fails != 0 {
 		t.Fatalf("reindex called ack=%d fail=%d", acks, fails)
@@ -352,4 +355,8 @@ func (f failingVersion) CreateVersion(ctx context.Context, version int) error {
 
 func (f failingVersion) BulkVersion(context.Context, int, []indexer.Document) ([]indexer.BulkResult, error) {
 	return []indexer.BulkResult{{ID: 1, Reason: "bad"}}, nil
+}
+
+func (f failingVersion) RefreshVersion(ctx context.Context, version int) error {
+	return f.client.RefreshVersion(ctx, version)
 }
