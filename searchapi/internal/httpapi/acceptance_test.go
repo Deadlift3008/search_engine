@@ -57,7 +57,7 @@ func openSearch(t *testing.T, docs []elastic.Document) *echo.Echo {
 		assert.NoError(t, client.DeleteIndex(context.Background()))
 	})
 	require.NoError(t, client.Index(ctx, docs))
-	return New(esSearch{client: client})
+	return New(esSearch{client: client}, unusedEmbed{}, esSearch{client: client}, DefaultLimits())
 }
 
 type result struct {
@@ -134,4 +134,22 @@ func (e esSearch) Search(ctx context.Context, query string, from, size int) ([]H
 		hits[i] = Hit{Title: row.Title, URL: row.URL, Score: row.Score}
 	}
 	return hits, nil
+}
+
+func (e esSearch) KNN(ctx context.Context, vector []float32, k int) ([]Hit, error) {
+	rows, err := e.client.KNN(ctx, vector, k)
+	if err != nil {
+		return nil, err
+	}
+	hits := make([]Hit, len(rows))
+	for i, row := range rows {
+		hits[i] = Hit{Title: row.Title, URL: row.URL, Score: row.Score}
+	}
+	return hits, nil
+}
+
+type unusedEmbed struct{}
+
+func (unusedEmbed) Embed(context.Context, string) ([]float32, error) {
+	return nil, nil
 }

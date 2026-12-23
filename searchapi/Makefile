@@ -3,7 +3,7 @@
 .DEFAULT_GOAL := help
 
 help:
-	@echo "make run   serve GET /search (reads .env)"
+	@echo "make run   serve GET /search and GET /semantic (reads .env)"
 	@echo "make test  run all tests with the race detector"
 	@echo "make lint  run golangci-lint"
 

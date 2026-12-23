@@ -1,6 +1,6 @@
 # Поисковый движок
 
-Один `docker compose` собирает краулер, indexer, embeddingservice и searchapi и поднимает PostgreSQL, Kafka, Redis и Elasticsearch. Краулер скачивает статьи английской Википедии, indexer кладёт их в индекс `wiki_pages`, searchapi ищет по ним через `GET /search`.
+Один `docker compose` собирает краулер, indexer, embeddingservice и searchapi и поднимает PostgreSQL, Kafka, Redis и Elasticsearch. Краулер скачивает статьи английской Википедии, indexer кладёт их в индекс `wiki_pages` вместе с вектором, searchapi ищет по ним через `GET /search` и `GET /semantic`.
 
 ```mermaid
 flowchart LR
@@ -11,8 +11,10 @@ flowchart LR
   parse --> pg
   api[crawler_api] --> pg
   indexer[indexer] --> api
+  indexer --> embed[embedding_service]
   indexer --> es[Elasticsearch]
-  searchapi[searchapi] --> es
+  searchapi[searchapi] --> embed
+  searchapi --> es
 ```
 
 Снаружи открыты такие порты:
@@ -62,7 +64,7 @@ curl -s localhost:9200/wiki_pages/_count
 
 ## Эмбеддинги
 
-`embedding-service` считает вектор предложения моделью из `EMBEDDING_MODEL` и отдаёт его по gRPC `Embed`. По умолчанию это `all-MiniLM-L6-v2` и `EMBEDDING_DIMS=384`. Повтор того же текста читается из Redis. Indexer вызывает сервис для заголовка и текста страницы и кладёт результат в поле `embedding` индекса `wiki_pages`: `dense_vector`, сходство `cosine`. Elasticsearch сам векторы не строит. Пока сервис только сохраняет их; отдельного поиска по вектору нет.
+`embedding-service` считает вектор предложения моделью из `EMBEDDING_MODEL` и отдаёт его по gRPC `Embed`. По умолчанию это `all-MiniLM-L6-v2` и `EMBEDDING_DIMS=384`. Повтор того же текста читается из Redis. Indexer вызывает сервис для заголовка и текста страницы и кладёт результат в поле `embedding` индекса `wiki_pages`: `dense_vector`, сходство `cosine`. Elasticsearch сам векторы не строит. `GET /semantic` берёт вектор запроса у того же сервиса и ищет ближайшие документы запросом kNN.
 
 Слушает порт `50051`. Строка `embed` появляется на каждый вызов, проверка здоровья видна как `text='health'`. В логе indexer строка `indexed` появляется уже после того, как вектор записан вместе с документом. Смена модели или длины вектора требует новый физический индекс: в `_meta` хранятся `embedding_model` и `embedding_dims`.
 
@@ -95,7 +97,15 @@ curl -s 'localhost:8082/search?q=the&from=1&size=1'
 curl -s -o /dev/null -w '%{http_code}\n' 'localhost:8082/search?q='
 ```
 
-Код ответа — `400`. Так же отвечают отрицательный `from` и `size` вне диапазона от 1 до 100. Без `from` и `size` берутся `0` и `10`.
+Код ответа — `400`. Так же отвечают отрицательный `from` и `size` вне диапазона от 1 до `SEARCH_MAX_SIZE`. Без `from` и `size` берутся `SEARCH_DEFAULT_FROM` и `SEARCH_DEFAULT_SIZE`, по умолчанию `0` и `10`. Веса полей задают `SEARCH_TITLE_BOOST` и `SEARCH_BODY_BOOST`, по умолчанию 3 и 1.
+
+Семантический поиск ищет ближайшие по смыслу страницы:
+
+```bash
+curl -s 'localhost:8082/semantic?q=how+search+engines+work&k=10'
+```
+
+searchapi вызывает `Embed` с текстом запроса, получает 384 числа и ищет ближайшие документы в поле `embedding`. `k` — сколько хитов вернуть, по умолчанию `SEARCH_DEFAULT_K` (10). Сколько кандидатов смотрит Elasticsearch, задаёт `SEARCH_NUM_CANDIDATES` (100). Оценка kNN — косинусное сходство, переведённое Elasticsearch в `(1 + cosine) / 2`. В выдачу попадают страницы, у которых уже записан вектор. Пустой `q` и `k` вне диапазона от 1 до `SEARCH_MAX_K` (100) отвечают `400`.
 
 ## Больше страниц
 
@@ -129,4 +139,4 @@ cd e2e
 go test -count=1 -timeout 30m
 ```
 
-Тест ждёт минимум две проиндексированные страницы, находит сид запросом `elasticsearch` и проверяет, что две страницы по слову `the` не совпадают. Ровно пять документов он не требует: отдельная загрузка может не успеть.
+Тест ждёт минимум две проиндексированные страницы, находит сид запросом `elasticsearch`, проверяет, что две страницы по слову `the` не совпадают, и вызывает `GET /semantic?q=how+search+engines+work&k=10`. У семантических хитов есть `title`, `url` и `score`, оценки идут по убыванию. Ровно пять документов он не требует: отдельная загрузка может не успеть.

@@ -22,6 +22,23 @@ export SEARCH_HTTP_ADDR = ":8082"
 	assert.Equal(t, ":8082", got["SEARCH_HTTP_ADDR"])
 }
 
+func TestLookupFloat(t *testing.T) {
+	t.Setenv("SEARCH_TITLE_BOOST", "2.5")
+	got, ok, err := LookupFloat("SEARCH_TITLE_BOOST")
+	require.NoError(t, err)
+	assert.True(t, ok)
+	assert.Equal(t, 2.5, got)
+
+	t.Setenv("SEARCH_TITLE_BOOST", "nope")
+	_, _, err = LookupFloat("SEARCH_TITLE_BOOST")
+	require.Error(t, err)
+
+	t.Setenv("SEARCH_TITLE_BOOST", "")
+	_, ok, err = LookupFloat("SEARCH_TITLE_BOOST")
+	require.NoError(t, err)
+	assert.False(t, ok)
+}
+
 func TestLoadEnvDoesNotOverrideProcess(t *testing.T) {
 	t.Setenv("INDEX_NAME", "from-process")
 	path := filepath.Join(t.TempDir(), ".env")

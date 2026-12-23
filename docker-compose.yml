@@ -182,12 +182,24 @@ services:
     restart: unless-stopped
     environment:
       ELASTICSEARCH_URL: http://elasticsearch:9200
+      EMBEDDING_ADDR: embedding-service:50051
+      EMBEDDING_DIMS: ${EMBEDDING_DIMS:-384}
       INDEX_NAME: wiki_pages
       SEARCH_HTTP_ADDR: ":8082"
+      SEARCH_DEFAULT_FROM: ${SEARCH_DEFAULT_FROM:-0}
+      SEARCH_DEFAULT_SIZE: ${SEARCH_DEFAULT_SIZE:-10}
+      SEARCH_MAX_SIZE: ${SEARCH_MAX_SIZE:-100}
+      SEARCH_DEFAULT_K: ${SEARCH_DEFAULT_K:-10}
+      SEARCH_MAX_K: ${SEARCH_MAX_K:-100}
+      SEARCH_NUM_CANDIDATES: ${SEARCH_NUM_CANDIDATES:-100}
+      SEARCH_TITLE_BOOST: ${SEARCH_TITLE_BOOST:-3}
+      SEARCH_BODY_BOOST: ${SEARCH_BODY_BOOST:-1}
     ports:
       - "${SEARCH_PUBLISH:-8082}:8082"
     depends_on:
       elasticsearch:
+        condition: service_healthy
+      embedding-service:
         condition: service_healthy
 
 volumes:
