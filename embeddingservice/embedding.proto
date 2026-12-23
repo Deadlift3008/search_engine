@@ -1,0 +1,18 @@
+syntax = "proto3";
+
+package embedding.v1;
+
+option go_package = "search_engine/indexer/internal/embedding/pb;pb";
+
+// EmbeddingService turns text into a vector of the configured width.
+service EmbeddingService {
+  rpc Embed(EmbedRequest) returns (EmbedResponse);
+}
+
+message EmbedRequest {
+  string text = 1;
+}
+
+message EmbedResponse {
+  repeated float vector = 1;
+}

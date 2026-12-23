@@ -154,7 +154,7 @@ func TestSwitchRejectsUnreadyIndex(t *testing.T) {
 			w.WriteHeader(http.StatusOK)
 		case r.Method == http.MethodGet && r.URL.Path == "/wiki_pages_v2":
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = io.WriteString(w, `{"wiki_pages_v2":{"mappings":{"_meta":{"schema_version":2}}}}`)
+			_, _ = io.WriteString(w, `{"wiki_pages_v2":{"mappings":{"_meta":{"schema_version":2,"embedding_model":"all-MiniLM-L6-v2","embedding_dims":384}}}}`)
 		case r.Method == http.MethodPost && r.URL.Path == "/wiki_pages_v2/_refresh":
 			w.WriteHeader(http.StatusOK)
 		case r.Method == http.MethodGet && r.URL.Path == "/_cluster/health/wiki_pages_v2":
@@ -230,10 +230,32 @@ func TestEnsureIndexRejectsOtherVersion(t *testing.T) {
 	}
 }
 
+func TestEnsureIndexRejectsOtherEmbeddingDims(t *testing.T) {
+	client := liveClient(t)
+	ctx := context.Background()
+	if err := client.EnsureIndex(ctx); err != nil {
+		t.Fatal(err)
+	}
+	other, err := client.WithEmbedding(schema.DefaultEmbeddingModel, 768)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := other.EnsureIndex(ctx); err == nil {
+		t.Fatal("expected embedding dims error")
+	}
+	target, found, err := client.AliasTarget(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !found || target != schema.PhysicalIndex(client.index) {
+		t.Fatalf("alias moved to %q", target)
+	}
+}
+
 func TestEnsureIndexRejectsConcreteIndex(t *testing.T) {
 	client := liveClient(t)
 	ctx := context.Background()
-	payload, err := json.Marshal(schema.CreateIndexBody("", schema.Version))
+	payload, err := json.Marshal(schema.CreateIndexBody("", schema.Version, schema.DefaultEmbeddingModel, schema.DefaultEmbeddingDims))
 	if err != nil {
 		t.Fatal(err)
 	}

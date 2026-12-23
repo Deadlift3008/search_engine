@@ -15,7 +15,7 @@ func TestVersionAndPhysicalIndex(t *testing.T) {
 }
 
 func TestMappingFields(t *testing.T) {
-	raw, err := json.Marshal(Mapping())
+	raw, err := json.Marshal(Mapping(DefaultEmbeddingDims))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,18 +28,19 @@ func TestMappingFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]string{
-		"id":      "long",
-		"url":     "keyword",
-		"title":   "text",
-		"h1":      "text",
-		"h2":      "text",
-		"h3":      "text",
-		"body":    "text",
-		"nav":     "text",
-		"footer":  "text",
-		"infobox": "text",
-		"navbox":  "text",
-		"service": "text",
+		"id":        "long",
+		"url":       "keyword",
+		"title":     "text",
+		"h1":        "text",
+		"h2":        "text",
+		"h3":        "text",
+		"body":      "text",
+		"nav":       "text",
+		"footer":    "text",
+		"infobox":   "text",
+		"navbox":    "text",
+		"service":   "text",
+		"embedding": "dense_vector",
 	}
 	if len(mapping.Properties) != len(want) {
 		t.Fatalf("properties = %d, want %d", len(mapping.Properties), len(want))
@@ -52,7 +53,7 @@ func TestMappingFields(t *testing.T) {
 }
 
 func TestCreateIndexBody(t *testing.T) {
-	raw, err := json.Marshal(CreateIndexBody("wiki_pages", Version))
+	raw, err := json.Marshal(CreateIndexBody("wiki_pages", Version, DefaultEmbeddingModel, DefaultEmbeddingDims))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +61,9 @@ func TestCreateIndexBody(t *testing.T) {
 		Aliases  map[string]any `json:"aliases"`
 		Mappings struct {
 			Meta struct {
-				SchemaVersion int `json:"schema_version"`
+				SchemaVersion  int    `json:"schema_version"`
+				EmbeddingModel string `json:"embedding_model"`
+				EmbeddingDims  int    `json:"embedding_dims"`
 			} `json:"_meta"`
 			Properties map[string]any `json:"properties"`
 		} `json:"mappings"`
@@ -74,8 +77,30 @@ func TestCreateIndexBody(t *testing.T) {
 	if body.Mappings.Meta.SchemaVersion != 1 {
 		t.Fatalf("schema_version = %d", body.Mappings.Meta.SchemaVersion)
 	}
-	if len(body.Mappings.Properties) != 12 {
+	if body.Mappings.Meta.EmbeddingModel != DefaultEmbeddingModel || body.Mappings.Meta.EmbeddingDims != DefaultEmbeddingDims {
+		t.Fatalf("embedding meta = %+v", body.Mappings.Meta)
+	}
+	if len(body.Mappings.Properties) != 13 {
 		t.Fatalf("properties = %d", len(body.Mappings.Properties))
+	}
+}
+
+func TestMappingUsesConfiguredDims(t *testing.T) {
+	raw, err := json.Marshal(Mapping(768))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mapping struct {
+		Properties map[string]struct {
+			Type string `json:"type"`
+			Dims int    `json:"dims"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(raw, &mapping); err != nil {
+		t.Fatal(err)
+	}
+	if mapping.Properties["embedding"].Dims != 768 {
+		t.Fatalf("dims = %d", mapping.Properties["embedding"].Dims)
 	}
 }
 

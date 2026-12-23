@@ -106,7 +106,7 @@ func TestReindexAndSwitch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := indexer.Reindex(ctx, apiExport{client: api}, esIndex{client: search}, 2, 10); err != nil {
+	if err := indexer.Reindex(ctx, apiExport{client: api}, esIndex{client: search}, fakeEmbedder{}, schema.DefaultEmbeddingDims, 2, 10); err != nil {
 		t.Fatal(err)
 	}
 	if err := search.WaitReady(ctx, schema.PhysicalIndexVersion(indexName, 2)); err != nil {
@@ -138,6 +138,9 @@ func TestReindexAndSwitch(t *testing.T) {
 	}
 	if !found || v2.Title != "New" || len(v2.H1) != 1 || v2.H1[0] != "Head" {
 		t.Fatalf("v2 doc = %+v", v2)
+	}
+	if len(v2.Embedding) != schema.DefaultEmbeddingDims {
+		t.Fatalf("v2 embedding dims = %d", len(v2.Embedding))
 	}
 
 	if err := search.Switch(ctx, 2); err != nil {
@@ -242,13 +245,15 @@ func TestReindexAndSwitch(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc := &indexer.Service{
-		Source:      apiSource{client: apiClient},
-		Index:       esIndex{client: search},
-		Workers:     1,
-		BatchSize:   10,
-		BackoffBase: 20 * time.Millisecond,
-		BackoffMax:  50 * time.Millisecond,
-		Rand:        func(int64) int64 { return 0 },
+		Source:        apiSource{client: apiClient},
+		Index:         esIndex{client: search},
+		Embedder:      fakeEmbedder{},
+		EmbeddingDims: schema.DefaultEmbeddingDims,
+		Workers:       1,
+		BatchSize:     10,
+		BackoffBase:   20 * time.Millisecond,
+		BackoffMax:    50 * time.Millisecond,
+		Rand:          func(int64) int64 { return 0 },
 	}
 	runCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -300,7 +305,7 @@ func TestReindexBulkFailureKeepsAlias(t *testing.T) {
 	}
 	source := exportOnce{pages: []indexer.Page{{ID: 1, URL: "https://example.test/a", HTML: "<p>one</p>"}}}
 	index := failingVersion{client: search}
-	if err := indexer.Reindex(ctx, source, index, 2, 10); err == nil {
+	if err := indexer.Reindex(ctx, source, index, fakeEmbedder{}, schema.DefaultEmbeddingDims, 2, 10); err == nil {
 		t.Fatal("expected bulk error")
 	}
 	target, found, err := search.AliasTarget(ctx)

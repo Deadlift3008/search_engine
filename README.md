@@ -1,6 +1,6 @@
 # Поисковый движок
 
-Один `docker compose` собирает краулер, indexer и searchapi и поднимает PostgreSQL, Kafka и Elasticsearch. Краулер скачивает статьи английской Википедии, indexer кладёт их в индекс `wiki_pages`, searchapi ищет по ним через `GET /search`.
+Один `docker compose` собирает краулер, indexer, embeddingservice и searchapi и поднимает PostgreSQL, Kafka, Redis и Elasticsearch. Краулер скачивает статьи английской Википедии, indexer кладёт их в индекс `wiki_pages`, searchapi ищет по ним через `GET /search`.
 
 ```mermaid
 flowchart LR
@@ -24,8 +24,9 @@ flowchart LR
 | Elasticsearch | 9200 |
 | API выдачи страниц | 8081 |
 | Поиск | 8082 |
+| Эмбеддинги | 50051 |
 
-Внутри сети сервисы ходят друг к другу по именам `postgres`, `kafka`, `elasticsearch` и `crawler-api`. Kafka слушает `kafka:9094` для контейнеров и `localhost:9092` для программ на хосте.
+Внутри сети сервисы ходят друг к другу по именам `postgres`, `kafka`, `redis`, `elasticsearch`, `crawler-api` и `embedding-service`. Kafka слушает `kafka:9094` для контейнеров и `localhost:9092` для программ на хосте.
 
 Файлы `crawler/docker-compose.yml` и `indexer/docker-compose.yml` остаются для локального запуска отдельных частей (`make db`, `make kafka`, `make es`). Их нельзя поднимать вместе с этим файлом: порты совпадут.
 
@@ -41,15 +42,15 @@ flowchart LR
 docker compose up --build -d
 ```
 
-Первая сборка скачивает образы и компилирует три сервиса. Миграции применяет одноразовый контейнер `migrate`, затем стартуют `crawler-fetch`, `crawler-parse`, `crawler-api`, `indexer` и `searchapi`.
+Первая сборка скачивает образы и компилирует сервисы. Образ `embedding-service` тяжёлый: в него входит PyTorch и модель `all-MiniLM-L6-v2`. Миграции применяет одноразовый контейнер `migrate`, затем стартуют `crawler-fetch`, `crawler-parse`, `crawler-api`, `redis`, `embedding-service`, `indexer` и `searchapi`.
 
 Логи всех сервисов:
 
 ```bash
-docker compose logs -f crawler-fetch crawler-parse crawler-api indexer searchapi
+docker compose logs -f crawler-fetch crawler-parse crawler-api indexer searchapi embedding-service
 ```
 
-По ним видно ход работы. `fetch` пишет `fetched` после скачивания, `parse` пишет `parsed` с заголовком и числом новых ссылок, `api` пишет `deliver` и `ack`, `indexer` пишет `indexed` либо `no pages, retry in ...`, `searchapi` пишет каждый запрос с числом хитов. Пустые опросы выдачи в лог не попадают.
+По ним видно ход работы. `fetch` пишет `fetched` после скачивания, `parse` пишет `parsed` с заголовком и числом новых ссылок, `api` пишет `deliver` и `ack`, `indexer` пишет `indexed` либо `no pages, retry in ...`, `searchapi` пишет каждый запрос с числом хитов, `embedding-service` пишет `embed` с длиной текста, числом измерений и началом текста. Пустые опросы выдачи в лог не попадают.
 
 Индекс появляется не сразу: страница должна скачаться, разбраться и уйти в Elasticsearch. Пока документов меньше двух, поиск по сиду уже может отвечать, но ссылка со страницы ещё не проиндексирована.
 
@@ -58,6 +59,12 @@ curl -s localhost:9200/wiki_pages/_count
 ```
 
 Когда `"count"` больше 1, конвейер прошёл хотя бы одну ссылку.
+
+## Эмбеддинги
+
+`embedding-service` считает вектор предложения моделью из `EMBEDDING_MODEL` и отдаёт его по gRPC `Embed`. По умолчанию это `all-MiniLM-L6-v2` и `EMBEDDING_DIMS=384`. Повтор того же текста читается из Redis. Indexer вызывает сервис для заголовка и текста страницы и кладёт результат в поле `embedding` индекса `wiki_pages`: `dense_vector`, сходство `cosine`. Elasticsearch сам векторы не строит. Пока сервис только сохраняет их; отдельного поиска по вектору нет.
+
+Слушает порт `50051`. Строка `embed` появляется на каждый вызов, проверка здоровья видна как `text='health'`. В логе indexer строка `indexed` появляется уже после того, как вектор записан вместе с документом. Смена модели или длины вектора требует новый физический индекс: в `_meta` хранятся `embedding_model` и `embedding_dims`.
 
 ## Запросы
 
@@ -119,7 +126,7 @@ docker compose down -v
 
 ```bash
 cd e2e
-go test -count=1 -timeout 15m
+go test -count=1 -timeout 30m
 ```
 
 Тест ждёт минимум две проиндексированные страницы, находит сид запросом `elasticsearch` и проверяет, что две страницы по слову `the` не совпадают. Ровно пять документов он не требует: отдельная загрузка может не успеть.

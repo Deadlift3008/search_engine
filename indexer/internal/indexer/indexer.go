@@ -32,6 +32,11 @@ type Ack struct {
 // Document is the JSON object sent to Elasticsearch.
 type Document = schema.Document
 
+// Embedder turns page text into a vector.
+type Embedder interface {
+	Embed(ctx context.Context, text string) ([]float32, error)
+}
+
 // BulkResult is the outcome of one document in a bulk request.
 type BulkResult struct {
 	ID     int64
@@ -69,6 +74,10 @@ type Service struct {
 	Sleep func(ctx context.Context, d time.Duration) error
 	// Rand returns a value in [0, n). Nil uses crypto/rand.
 	Rand func(n int64) int64
+	// Embedder computes the vector stored next to the page text.
+	Embedder Embedder
+	// EmbeddingDims is the expected vector width.
+	EmbeddingDims int
 }
 
 var _ Indexer = (*Service)(nil)
@@ -77,10 +86,10 @@ var _ Indexer = (*Service)(nil)
 // An empty deliver or a transport error waits with decorrelated jitter.
 // Cancellation finishes the batch already taken.
 func (s *Service) Run(ctx context.Context) error {
-	if s.Source == nil || s.Index == nil {
-		return errors.New("indexer source and index are required")
+	if s.Source == nil || s.Index == nil || s.Embedder == nil {
+		return errors.New("indexer source, index, and embedder are required")
 	}
-	if s.Workers < 1 || s.BatchSize < 1 || s.BackoffBase <= 0 || s.BackoffMax < s.BackoffBase {
+	if s.Workers < 1 || s.BatchSize < 1 || s.EmbeddingDims < 1 || s.BackoffBase <= 0 || s.BackoffMax < s.BackoffBase {
 		return errors.New("indexer settings must be positive")
 	}
 	if err := s.Index.EnsureIndex(ctx); err != nil {
@@ -167,6 +176,18 @@ func (s *Service) indexBatch(ctx context.Context, pages []Page) error {
 		}
 		doc.ID = page.ID
 		doc.URL = page.URL
+		vector, err := s.Embedder.Embed(ctx, strings.TrimSpace(doc.Title+"\n"+doc.Body))
+		if err != nil {
+			log.Printf("embed %s: %v", page.URL, err)
+			failed = append(failed, Ack{ID: page.ID, Attempt: page.Attempt})
+			continue
+		}
+		if len(vector) != s.EmbeddingDims {
+			log.Printf("embed %s: got %d dimensions", page.URL, len(vector))
+			failed = append(failed, Ack{ID: page.ID, Attempt: page.Attempt})
+			continue
+		}
+		doc.Embedding = vector
 		docs = append(docs, doc)
 	}
 
