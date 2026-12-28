@@ -150,6 +150,28 @@ func TestSemanticUsesConfiguredLimits(t *testing.T) {
 	assert.Contains(t, rec.Body.String(), "k must be from 1 to 8")
 }
 
+func TestMetricsCountSuccessBadRequestAndEmpty(t *testing.T) {
+	e := New(fakeSearch{
+		fn: func(_ context.Context, query string, _, _ int) ([]Hit, error) {
+			if query == "missing" {
+				return []Hit{}, nil
+			}
+			return []Hit{{Title: "Elasticsearch", URL: "https://en.wikipedia.org/wiki/Elasticsearch", Score: 1}}, nil
+		},
+	}, rejectEmbed{}, rejectKNN{}, DefaultLimits())
+
+	require.Equal(t, http.StatusOK, request(e, "/search?q=elasticsearch").Code)
+	require.Equal(t, http.StatusBadRequest, request(e, "/search").Code)
+	require.Equal(t, http.StatusOK, request(e, "/search?q=missing").Code)
+
+	rec := request(e, "/metrics")
+	require.Equal(t, http.StatusOK, rec.Code)
+	body := rec.Body.String()
+	assert.Contains(t, body, `search_requests_total{endpoint="search"} 3`)
+	assert.Contains(t, body, `search_errors_total{endpoint="search",code="400"} 1`)
+	assert.Contains(t, body, `search_empty_total{endpoint="search"} 1`)
+}
+
 type rejectSearch struct{}
 
 func (rejectSearch) Search(context.Context, string, int, int) ([]Hit, error) {

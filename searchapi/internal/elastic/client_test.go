@@ -54,6 +54,25 @@ func TestSearchBodyUsesConfiguredBoosts(t *testing.T) {
 	assert.ElementsMatch(t, []string{"title^2.5", "body^0.5"}, body.Query.MultiMatch.Fields)
 }
 
+func TestPutAlias(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/_aliases" {
+			http.NotFound(w, r)
+			return
+		}
+		raw, err := io.ReadAll(r.Body)
+		require.NoError(t, err)
+		assert.Contains(t, string(raw), `"alias":"wiki_eval"`)
+		assert.Contains(t, string(raw), `"index":"wiki_eval_v1"`)
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(server.Close)
+
+	client, err := New(server.URL, "wiki_eval_v1")
+	require.NoError(t, err)
+	require.NoError(t, client.PutAlias(context.Background(), "wiki_eval"))
+}
+
 func TestReadyAlias(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {

@@ -107,6 +107,20 @@ curl -s 'localhost:8082/semantic?q=how+search+engines+work&k=10'
 
 searchapi вызывает `Embed` с текстом запроса, получает 384 числа и ищет ближайшие документы в поле `embedding`. `k` — сколько хитов вернуть, по умолчанию `SEARCH_DEFAULT_K` (10). Сколько кандидатов смотрит Elasticsearch, задаёт `SEARCH_NUM_CANDIDATES` (100). Оценка kNN — косинусное сходство, переведённое Elasticsearch в `(1 + cosine) / 2`. В выдачу попадают страницы, у которых уже записан вектор. Пустой `q` и `k` вне диапазона от 1 до `SEARCH_MAX_K` (100) отвечают `400`.
 
+## Метрики
+
+searchapi пишет длительность запроса в лог и отдаёт счётчики на `GET /metrics`: запросы, ошибки, пустые выдачи, `p50` и `p95`.
+
+Качество выдачи считает модуль `eval` на своей фикстуре: 143 страницы разных тем и 49 размеченных запросов. Прогон создаёт отдельный индекс, поднимает searchapi с текущими `SEARCH_*` и печатает JSON с `recall`, `hit_rate`, `mrr`, `ndcg`, latency и параметрами запуска. Живой `wiki_pages` он не трогает. Нужны Elasticsearch и embedding-service.
+
+```bash
+cd eval
+SEARCH_TITLE_BOOST=3 SEARCH_NUM_CANDIDATES=100 go run ./cmd/eval > /tmp/base.json
+SEARCH_TITLE_BOOST=1 SEARCH_NUM_CANDIDATES=20 SEARCH_MAX_K=20 go run ./cmd/eval > /tmp/tuned.json
+```
+
+Сравниваются поля `search.ndcg`, `semantic.ndcg`, `mrr`, `recall`, `hit_rate` и `p95_ms`. Если `SEARCH_NUM_CANDIDATES` меньше `SEARCH_MAX_K`, прогон сам опускает потолок `k` у дочернего searchapi.
+
 ## Больше страниц
 
 Глубина 2 и потолок 100 страниц — те же пределы, что у краулера без этого файла. Их нужно задать до запуска. Уже скачанные страницы при повторном запуске не качаются заново, поэтому для нового лимита удобнее начать с пустых данных.

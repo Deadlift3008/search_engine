@@ -1,0 +1,368 @@
+[
+  {
+    "q": "search engine",
+    "endpoint": "search",
+    "relevant": [
+      "https://eval.test/search/search-engine",
+      "https://eval.test/search/information-retrieval",
+      "https://eval.test/search/web-crawler"
+    ]
+  },
+  {
+    "q": "inverted index",
+    "endpoint": "search",
+    "relevant": [
+      "https://eval.test/search/inverted-index",
+      "https://eval.test/search/search-engine"
+    ]
+  },
+  {
+    "q": "BM25 ranking",
+    "endpoint": "search",
+    "relevant": [
+      "https://eval.test/search/bm25",
+      "https://eval.test/search/information-retrieval"
+    ]
+  },
+  {
+    "q": "web crawler html",
+    "endpoint": "search",
+    "relevant": [
+      "https://eval.test/search/web-crawler"
+    ]
+  },
+  {
+    "q": "relevance judgment",
+    "endpoint": "search",
+    "relevant": [
+      "https://eval.test/search/relevance-judgment"
+    ]
+  },
+  {
+    "q": "postgresql transactions",
+    "endpoint": "search",
+    "relevant": [
+      "https://eval.test/databases/postgresql",
+      "https://eval.test/databases/transaction-isolation"
+    ]
+  },
+  {
+    "q": "elasticsearch documents",
+    "endpoint": "search",
+    "relevant": [
+      "https://eval.test/databases/elasticsearch",
+      "https://eval.test/databases/full-text-search"
+    ]
+  },
+  {
+    "q": "redis cache",
+    "endpoint": "search",
+    "relevant": [
+      "https://eval.test/databases/redis"
+    ]
+  },
+  {
+    "q": "database index",
+    "endpoint": "search",
+    "relevant": [
+      "https://eval.test/databases/database-index",
+      "https://eval.test/databases/query-planner"
+    ]
+  },
+  {
+    "q": "raft consensus",
+    "endpoint": "search",
+    "relevant": [
+      "https://eval.test/distributed/raft-protocol",
+      "https://eval.test/distributed/distributed-consensus"
+    ]
+  },
+  {
+    "q": "circuit breaker",
+    "endpoint": "search",
+    "relevant": [
+      "https://eval.test/distributed/circuit-breaker"
+    ]
+  },
+  {
+    "q": "message queue workers",
+    "endpoint": "search",
+    "relevant": [
+      "https://eval.test/distributed/message-queue"
+    ]
+  },
+  {
+    "q": "goroutines channels",
+    "endpoint": "search",
+    "relevant": [
+      "https://eval.test/languages/go-programming"
+    ]
+  },
+  {
+    "q": "python language",
+    "endpoint": "search",
+    "relevant": [
+      "https://eval.test/languages/python-language"
+    ]
+  },
+  {
+    "q": "python",
+    "endpoint": "search",
+    "relevant": [
+      "https://eval.test/languages/python-language",
+      "https://eval.test/decoy/python-snake"
+    ]
+  },
+  {
+    "q": "index",
+    "endpoint": "search",
+    "relevant": [
+      "https://eval.test/search/inverted-index",
+      "https://eval.test/databases/database-index",
+      "https://eval.test/decoy/river-index-finger"
+    ]
+  },
+  {
+    "q": "tcp retransmission",
+    "endpoint": "search",
+    "relevant": [
+      "https://eval.test/networks/tcp-protocol",
+      "https://eval.test/networks/network-packet-loss"
+    ]
+  },
+  {
+    "q": "dns host name",
+    "endpoint": "search",
+    "relevant": [
+      "https://eval.test/networks/dns-lookup"
+    ]
+  },
+  {
+    "q": "nile river",
+    "endpoint": "search",
+    "relevant": [
+      "https://eval.test/geography/nile-river",
+      "https://eval.test/history/ancient-egypt"
+    ]
+  },
+  {
+    "q": "amazon rainforest",
+    "endpoint": "search",
+    "relevant": [
+      "https://eval.test/geography/amazon-rainforest"
+    ]
+  },
+  {
+    "q": "photosynthesis plants",
+    "endpoint": "search",
+    "relevant": [
+      "https://eval.test/biology/photosynthesis"
+    ]
+  },
+  {
+    "q": "dna replication",
+    "endpoint": "search",
+    "relevant": [
+      "https://eval.test/biology/dna-replication",
+      "https://eval.test/biology/human-genome"
+    ]
+  },
+  {
+    "q": "roman empire",
+    "endpoint": "search",
+    "relevant": [
+      "https://eval.test/history/roman-empire"
+    ]
+  },
+  {
+    "q": "printing press",
+    "endpoint": "search",
+    "relevant": [
+      "https://eval.test/history/printing-press"
+    ]
+  },
+  {
+    "q": "olympic games",
+    "endpoint": "search",
+    "relevant": [
+      "https://eval.test/sport/olympic-games"
+    ]
+  },
+  {
+    "q": "jazz improvisation",
+    "endpoint": "search",
+    "relevant": [
+      "https://eval.test/music/jazz-improvisation"
+    ]
+  },
+  {
+    "q": "java",
+    "endpoint": "search",
+    "relevant": [
+      "https://eval.test/languages/java-language",
+      "https://eval.test/decoy/java-island"
+    ]
+  },
+  {
+    "q": "how search engines work",
+    "endpoint": "semantic",
+    "relevant": [
+      "https://eval.test/search/search-engine",
+      "https://eval.test/search/information-retrieval",
+      "https://eval.test/search/inverted-index",
+      "https://eval.test/search/web-crawler"
+    ]
+  },
+  {
+    "q": "ranking documents for a query",
+    "endpoint": "semantic",
+    "relevant": [
+      "https://eval.test/search/bm25",
+      "https://eval.test/search/learning-to-rank",
+      "https://eval.test/search/information-retrieval"
+    ]
+  },
+  {
+    "q": "software that downloads pages from the web",
+    "endpoint": "semantic",
+    "relevant": [
+      "https://eval.test/search/web-crawler"
+    ]
+  },
+  {
+    "q": "in memory key value store",
+    "endpoint": "semantic",
+    "relevant": [
+      "https://eval.test/databases/redis"
+    ]
+  },
+  {
+    "q": "relational sql database",
+    "endpoint": "semantic",
+    "relevant": [
+      "https://eval.test/databases/postgresql",
+      "https://eval.test/databases/sqlite"
+    ]
+  },
+  {
+    "q": "nodes agreeing on one log",
+    "endpoint": "semantic",
+    "relevant": [
+      "https://eval.test/distributed/distributed-consensus",
+      "https://eval.test/distributed/raft-protocol"
+    ]
+  },
+  {
+    "q": "spread traffic across servers",
+    "endpoint": "semantic",
+    "relevant": [
+      "https://eval.test/distributed/load-balancer",
+      "https://eval.test/networks/load-balancing-algorithms"
+    ]
+  },
+  {
+    "q": "compiled language with lightweight threads",
+    "endpoint": "semantic",
+    "relevant": [
+      "https://eval.test/languages/go-programming"
+    ]
+  },
+  {
+    "q": "memory safe language without garbage collector",
+    "endpoint": "semantic",
+    "relevant": [
+      "https://eval.test/languages/rust-language"
+    ]
+  },
+  {
+    "q": "reliable byte stream on the internet",
+    "endpoint": "semantic",
+    "relevant": [
+      "https://eval.test/networks/tcp-protocol"
+    ]
+  },
+  {
+    "q": "translate names into addresses",
+    "endpoint": "semantic",
+    "relevant": [
+      "https://eval.test/networks/dns-lookup"
+    ]
+  },
+  {
+    "q": "longest river in africa",
+    "endpoint": "semantic",
+    "relevant": [
+      "https://eval.test/geography/nile-river"
+    ]
+  },
+  {
+    "q": "highest mountain on earth",
+    "endpoint": "semantic",
+    "relevant": [
+      "https://eval.test/geography/mount-everest"
+    ]
+  },
+  {
+    "q": "plants making sugar from light",
+    "endpoint": "semantic",
+    "relevant": [
+      "https://eval.test/biology/photosynthesis"
+    ]
+  },
+  {
+    "q": "copying genetic material in a cell",
+    "endpoint": "semantic",
+    "relevant": [
+      "https://eval.test/biology/dna-replication"
+    ]
+  },
+  {
+    "q": "ancient mediterranean empire",
+    "endpoint": "semantic",
+    "relevant": [
+      "https://eval.test/history/roman-empire"
+    ]
+  },
+  {
+    "q": "machines replacing hand work in factories",
+    "endpoint": "semantic",
+    "relevant": [
+      "https://eval.test/history/industrial-revolution"
+    ]
+  },
+  {
+    "q": "team sport kicking a ball into a goal",
+    "endpoint": "semantic",
+    "relevant": [
+      "https://eval.test/sport/association-football"
+    ]
+  },
+  {
+    "q": "inventing a melody over chords",
+    "endpoint": "semantic",
+    "relevant": [
+      "https://eval.test/music/jazz-improvisation"
+    ]
+  },
+  {
+    "q": "large tropical constrictor",
+    "endpoint": "semantic",
+    "relevant": [
+      "https://eval.test/decoy/python-snake"
+    ]
+  },
+  {
+    "q": "indonesian island with volcanoes",
+    "endpoint": "semantic",
+    "relevant": [
+      "https://eval.test/decoy/java-island"
+    ]
+  },
+  {
+    "q": "online retail and cloud company",
+    "endpoint": "semantic",
+    "relevant": [
+      "https://eval.test/decoy/amazon-company"
+    ]
+  }
+]

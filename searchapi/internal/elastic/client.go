@@ -31,10 +31,11 @@ const (
 
 // Document is one page stored in the index.
 type Document struct {
-	ID    int64  `json:"id"`
-	URL   string `json:"url"`
-	Title string `json:"title"`
-	Body  string `json:"body"`
+	ID        int64     `json:"id"`
+	URL       string    `json:"url"`
+	Title     string    `json:"title"`
+	Body      string    `json:"body"`
+	Embedding []float32 `json:"embedding,omitempty"`
 }
 
 // Hit is one search result. Score is the value Elasticsearch returned.
@@ -257,6 +258,29 @@ func (c *Client) EnsureIndex(ctx context.Context) error {
 		return nil
 	}
 	return fmt.Errorf("create index %s: status %d: %s", c.index, status, raw)
+}
+
+// PutAlias points alias at the client's index.
+func (c *Client) PutAlias(ctx context.Context, alias string) error {
+	if alias == "" {
+		return fmt.Errorf("alias name is empty")
+	}
+	payload, err := json.Marshal(map[string]any{
+		"actions": []map[string]any{
+			{"add": map[string]string{"index": c.index, "alias": alias}},
+		},
+	})
+	if err != nil {
+		return err
+	}
+	status, raw, err := c.do(ctx, http.MethodPost, c.endpoint("/_aliases", ""), payload)
+	if err != nil {
+		return err
+	}
+	if status != http.StatusOK {
+		return fmt.Errorf("add alias %s: status %d: %s", alias, status, raw)
+	}
+	return nil
 }
 
 // Index stores docs and refreshes the index so the next search sees them.
