@@ -121,6 +121,13 @@ SEARCH_TITLE_BOOST=1 SEARCH_NUM_CANDIDATES=20 SEARCH_MAX_K=20 go run ./cmd/eval 
 
 Сравниваются поля `search.ndcg`, `semantic.ndcg`, `mrr`, `recall`, `hit_rate` и `p95_ms`. Если `SEARCH_NUM_CANDIDATES` меньше `SEARCH_MAX_K`, прогон сам опускает потолок `k` у дочернего searchapi.
 
+Несколько конфигураций можно прогнать сразу. Файл [`eval/testdata/configs.json`](eval/testdata/configs.json) задаёт именованные наборы `SEARCH_*`. Путь к файлу можно передать аргументом или через `EVAL_CONFIGS`. `go run ./cmd/sweep` один раз считает векторы фикстуры, поднимает до `EVAL_PARALLEL` процессов searchapi (по умолчанию 2) и печатает общий JSON: все `runs`, лучший `search.ndcg` и `semantic.ndcg`, дельту к конфигурации `base`.
+
+```bash
+cd eval
+ELASTICSEARCH_URL=http://localhost:9200 EMBEDDING_ADDR=localhost:50051 go run ./cmd/sweep > /tmp/sweep.json
+```
+
 ## Больше страниц
 
 Глубина 2 и потолок 100 страниц — те же пределы, что у краулера без этого файла. Их нужно задать до запуска. Уже скачанные страницы при повторном запуске не качаются заново, поэтому для нового лимита удобнее начать с пустых данных.
